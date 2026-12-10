@@ -7,7 +7,7 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    command: 'npm start',
+    command: 'pnpm start',
     url: 'http://localhost:3000',
     reuseExistingServer: true,
     timeout: 60000,

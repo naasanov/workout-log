@@ -127,13 +127,13 @@ async function ensureDb(checkoutRoot) {
     });
   }
 
-  console.error('[stack] npm run db:setup...');
-  const setup = run('npm', ['run', 'db:setup'], {
+  console.error('[stack] pnpm run db:setup...');
+  const setup = run('pnpm', ['run', 'db:setup'], {
     cwd: checkoutRoot,
     env: { ...process.env, ...DB_ENV },
   });
   if (setup.status !== 0) {
-    throw new Error(`npm run db:setup failed:\n${setup.stdout}\n${setup.stderr}`);
+    throw new Error(`pnpm run db:setup failed:\n${setup.stdout}\n${setup.stderr}`);
   }
 
   return { startedContainer };
@@ -185,15 +185,15 @@ async function buildServerEnv({ mainCheckout, serverPort, clientPort, opts }) {
 
 function ensureDeps(dir, label) {
   if (fs.existsSync(path.join(dir, 'node_modules'))) return;
-  console.error(`[stack] installing ${label} deps (npm ci)...`);
-  const res = run('npm', ['ci'], { cwd: dir });
-  if (res.status !== 0) throw new Error(`npm ci failed in ${dir}:\n${res.stdout}\n${res.stderr}`);
+  console.error(`[stack] installing ${label} deps (pnpm install --frozen-lockfile)...`);
+  const res = run('pnpm', ['install', '--frozen-lockfile'], { cwd: dir });
+  if (res.status !== 0) throw new Error(`pnpm install failed in ${dir}:\n${res.stdout}\n${res.stderr}`);
 }
 
 function buildServer(checkoutRoot, env) {
-  console.error('[stack] npm run build...');
-  const res = run('npm', ['run', 'build'], { cwd: checkoutRoot, env });
-  if (res.status !== 0) throw new Error(`npm run build failed:\n${res.stdout}\n${res.stderr}`);
+  console.error('[stack] pnpm run build...');
+  const res = run('pnpm', ['run', 'build'], { cwd: checkoutRoot, env });
+  if (res.status !== 0) throw new Error(`pnpm run build failed:\n${res.stdout}\n${res.stderr}`);
 }
 
 // Writes client/.env.local for this run. Refuses to clobber one that
@@ -278,7 +278,7 @@ async function waitForVite(appBase, viteLogPath, child) {
  * Options:
  *   - env: {}          extra/override env vars for the server process
  *   - unsetEnv: []      env var names to delete after everything else is applied
- *   - build: true       set false to skip `npm run build` (server already built)
+ *   - build: true       set false to skip `pnpm run build` (server already built)
  *   - force: false      overwrite an existing client/.env.local pointing elsewhere
  *   - stopDb: false     allow stop() to `docker compose down` if THIS call started it
  *   - serverPort/clientPort: 5055/5056 preferred ports; falls back to any free pair
@@ -310,8 +310,8 @@ export async function startStack(opts = {}) {
   console.error(`[stack] starting server on ${serverPort}, vite on ${clientPort} (logs: ${tmpDir})`);
   const serverChild = spawnLogged('node', ['dist/index.js'], { cwd: checkoutRoot, env }, serverLogPath);
   const viteChild = spawnLogged(
-    'npx',
-    ['vite', '--port', String(clientPort), '--strictPort'],
+    path.join(clientDir, 'node_modules', '.bin', 'vite'),
+    ['--port', String(clientPort), '--strictPort'],
     { cwd: clientDir, env: process.env },
     viteLogPath,
   );

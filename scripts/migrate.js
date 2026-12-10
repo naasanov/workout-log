@@ -11,7 +11,7 @@ function parseUrl(url) {
 
 // Mirrors database.ts's precedence exactly: JAWSDB_URL (Heroku/production) wins whenever
 // it's set, full stop. DB_HOST/DB_PORT/DB_USERNAME/DB_PASSWORD/DB_NAME are only a fallback
-// for local dev (docker-compose), so that `npm run migrate` can be pointed at the local
+// for local dev (docker-compose), so that `pnpm run migrate` can be pointed at the local
 // MySQL container the same way the server already can be.
 function getConnectionConfig() {
   if (process.env.JAWSDB_URL !== undefined) {
@@ -195,7 +195,7 @@ async function run() {
   console.log('Done');
 }
 
-// Only auto-run when invoked directly (`node scripts/migrate.js` / `npm run migrate`,
+// Only auto-run when invoked directly (`node scripts/migrate.js` / `pnpm run migrate`,
 // including the Heroku release-phase Procfile entry). When required as a module — e.g. by
 // scripts/seedDev.js, which wants the same JAWSDB_URL/DB_* connection logic without
 // re-running migrations — just export the helpers.

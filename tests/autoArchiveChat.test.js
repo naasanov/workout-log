@@ -11,7 +11,7 @@
 //      Requires a reachable database (see scripts/testDb.js); every test in
 //      part 2 is skipped (not failed) if none is reachable.
 //
-// Run with: DB_NAME=workout_log_test_archive npm run test:file tests/autoArchiveChat.test.js
+// Run with: DB_NAME=workout_log_test_archive pnpm run test:file tests/autoArchiveChat.test.js
 'use strict';
 
 const test = require('node:test');
@@ -94,7 +94,7 @@ async function get(baseUrl, user, path) {
 test('GET /active auto-archive (#354)', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

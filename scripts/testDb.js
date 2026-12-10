@@ -6,7 +6,7 @@
 // and its ports, so a second published port would collide.
 //
 // All of this only takes effect if the relevant DB_* env vars are not already
-// set by the caller, so `npm test` still works unmodified in CI/dev setups
+// set by the caller, so `pnpm test` still works unmodified in CI/dev setups
 // that configure their own env.
 'use strict';
 

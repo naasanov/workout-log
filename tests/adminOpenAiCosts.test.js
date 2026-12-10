@@ -6,10 +6,10 @@
 // pool.query, only the outbound HTTP to a third party.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
-// reachable, every test here is skipped (not failed) so `npm test` still
+// reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
-// Run with: DB_NAME=workout_log_test_openaicost npm run test:file tests/adminOpenAiCosts.test.js
+// Run with: DB_NAME=workout_log_test_openaicost pnpm run test:file tests/adminOpenAiCosts.test.js
 'use strict';
 
 const test = require('node:test');
@@ -59,7 +59,7 @@ function jsonResponse(status, body) {
 test('admin usage actual-cost (OpenAI Costs API) overlay', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

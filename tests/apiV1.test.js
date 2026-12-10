@@ -9,7 +9,7 @@
 // that route, then use it as any external client would.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
-// reachable, every test here is skipped (not failed) so `npm test` still
+// reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
 // Run with: DB_NAME=workout_log_test_api node --test tests/apiV1.test.js
@@ -54,7 +54,7 @@ async function mintApiKey(baseUrl, user, label) {
 test('apiV1 routes', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

@@ -9,7 +9,7 @@
 // !!!
 // !!!   heroku addons:open scheduler   (or the Scheduler dashboard tab)
 // !!!   Add job -> Every day at <off-peak time> ->
-// !!!     npm run redact-chat-images
+// !!!     pnpm run redact-chat-images
 // !!!
 // !!! This exact gap — the script existing and working, but nobody ever
 // !!! adding it to Scheduler — is *why this incident happened a second time*

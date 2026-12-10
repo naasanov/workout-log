@@ -89,17 +89,17 @@ runs from either the main checkout or any worktree:
 - Picks two free ports (tries 5055/5056 first, else any free pair).
 - Reuses MySQL on `127.0.0.1:3307` if something's already listening there
   (and tells you which `docker ps` container it is); otherwise runs
-  `docker compose up -d` itself. Either way, runs `npm run db:setup`
+  `docker compose up -d` itself. Either way, runs `pnpm run db:setup`
   (idempotent: migrations + the `dev@dev.com`/`dev` seed).
 - Builds the server env from the MAIN checkout's `.env` if present (a
   worktree has none of its own, but its secrets like `OPENAI_API_KEY` are
   still useful), then forces `DB_*`, `PORT`, `FRONTEND_URL` (CORS needs an
   exact origin match), and `ACCESS_TOKEN_SECRET`/`REFRESH_TOKEN_SECRET`
   (falls back to `x`), then applies `opts.env` last.
-- Installs `node_modules` (server and `client/`) if missing, `npm run build`s
+- Installs `node_modules` (server and `client/`) if missing, `pnpm run build`s
   the server unless `opts.build === false`, writes `client/.env.local`
   (refuses to clobber one pointing elsewhere unless `opts.force`), and spawns
-  `node dist/index.js` + `npx vite --strictPort`.
+  `node dist/index.js` + `client/node_modules/.bin/vite --strictPort`.
 - Waits for both, reading the server's own log line ("Server running on
   port") rather than trusting a status code: on macOS, port 5000 answers
   HTTP as AirPlay Receiver even when your server died of `EADDRINUSE`.
@@ -119,14 +119,14 @@ If you need the stack up without a script driving it:
 
 ```
 docker compose up -d
-DB_HOST=127.0.0.1 DB_PORT=3307 DB_USERNAME=dev DB_PASSWORD=dev DB_NAME=workout_log npm run db:setup
+DB_HOST=127.0.0.1 DB_PORT=3307 DB_USERNAME=dev DB_PASSWORD=dev DB_NAME=workout_log pnpm run db:setup
 ACCESS_TOKEN_SECRET=x REFRESH_TOKEN_SECRET=x DB_PORT=3307 PORT=5055 \
   FRONTEND_URL=http://localhost:5056 node dist/index.js &
 echo "VITE_API_URL=http://localhost:5055/api" > client/.env.local
-(cd client && npx vite --port 5056 --strictPort &)
+(cd client && pnpm exec vite --port 5056 --strictPort &)
 ```
 
-**Standing login**: `dev@dev.com` / `dev`, seeded by `npm run db:setup`
+**Standing login**: `dev@dev.com` / `dev`, seeded by `pnpm run db:setup`
 (`scripts/seedDev.js` / `seeds/dev_user.sql`). No signup/cleanup needed;
 `lib/browser.mjs` defaults to it.
 
@@ -150,7 +150,7 @@ echo "VITE_API_URL=http://localhost:5055/api" > client/.env.local
   `waitFor(page, predicate, opts)` instead: a manual evaluate-in-a-loop,
   proven reliable end-to-end. It forwards no extra args into the predicate;
   close over the value or inline it in the predicate body.
-- **`npm test`/`npm run verify` want `root`/`root`, not `dev`/`dev`.**
+- **`pnpm test`/`pnpm run verify` want `root`/`root`, not `dev`/`dev`.**
   `scripts/testDb.js` defaults to the root DB user because it creates/drops
   schemas. Copying the server boot line's `DB_USERNAME=dev` onto a test run
   fails every DB-backed test with `ER_DBACCESS_DENIED_ERROR`.

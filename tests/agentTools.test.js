@@ -5,10 +5,10 @@
 // tests/analytics.test.js use.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
-// reachable, every test here is skipped (not failed) so `npm test` still
+// reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
-// Run with: DB_NAME=workout_log_test_tools npm test
+// Run with: DB_NAME=workout_log_test_tools pnpm test
 'use strict';
 
 const test = require('node:test');
@@ -77,7 +77,7 @@ async function seedHabitTally(pool, uuid, habitName, date, count) {
 test('agent read tools (query_series, list_resources, get_resource)', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

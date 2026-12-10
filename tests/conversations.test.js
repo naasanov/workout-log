@@ -13,7 +13,7 @@
 // Requires a reachable database (see scripts/testDb.js). If none is
 // reachable, every test here is skipped (not failed).
 //
-// Run with: DB_NAME=workout_log_test_conv npm test
+// Run with: DB_NAME=workout_log_test_conv pnpm test
 'use strict';
 
 const test = require('node:test');
@@ -27,7 +27,7 @@ const REPO_ROOT = path.join(__dirname, '..');
 test('conversations store', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

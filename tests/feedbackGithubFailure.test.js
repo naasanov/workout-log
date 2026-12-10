@@ -8,7 +8,7 @@
 // below) goes through the real fetch untouched.
 //
 // Requires a reachable database. If none is reachable, every test here is
-// skipped (not failed) so `npm test` still passes without Docker running.
+// skipped (not failed) so `pnpm test` still passes without Docker running.
 //
 // Run with: DB_NAME=workout_log_test_feedback node --test tests/feedbackGithubFailure.test.js
 'use strict';
@@ -51,7 +51,7 @@ async function issueNumberFor(pool, uuid) {
 test('feedback GitHub issue creation failure', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

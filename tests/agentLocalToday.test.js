@@ -8,7 +8,7 @@
 // do (real auth against a real user), and are skipped -- not failed -- when
 // none is reachable, matching every other DB-backed suite here.
 //
-// Run with: DB_NAME=workout_log_test_localtoday npm run test:file tests/agentLocalToday.test.js
+// Run with: DB_NAME=workout_log_test_localtoday pnpm run test:file tests/agentLocalToday.test.js
 'use strict';
 
 const test = require('node:test');
@@ -87,7 +87,7 @@ test('nutrition prompt covers every mentioned item and never drops silently (#42
 test('POST /api/chat today validation (#369)', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 
