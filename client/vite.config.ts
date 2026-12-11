@@ -28,7 +28,7 @@ export default defineConfig({
           if (/node_modules\/@radix-ui\//.test(id)) {
             return 'vendor-radix';
           }
-          if (/node_modules\/(recharts|victory-vendor|d3-[^/]+|@reduxjs|immer|reselect|react-redux|use-sync-external-store)\//.test(id)) {
+          if (/node_modules\/(recharts|victory-vendor|d3-[^/]+|@reduxjs|immer|reselect|react-redux|use-sync-external-store|eventemitter3)\//.test(id)) {
             return 'vendor-charts';
           }
           if (/node_modules\/@tanstack\//.test(id)) {

@@ -1,5 +1,5 @@
 // Unit tests for client/src/utils/localDate.ts. Pure date logic, no database.
-// Run under other zones with e.g. TZ=America/New_York npm run test:file scripts/localDate.test.js
+// Run under other zones with e.g. TZ=America/New_York pnpm run test:file scripts/localDate.test.js
 'use strict';
 
 const test = require('node:test');

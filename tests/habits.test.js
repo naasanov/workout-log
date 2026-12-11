@@ -11,7 +11,7 @@
 // does to renames and deletes.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
-// reachable, every test here is skipped (not failed) so `npm test` still
+// reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
 // Run with: node --test tests/habits.test.js
@@ -98,7 +98,7 @@ function dateOnly(value) {
 test('habits routes', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
-    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then npm run db:setup (see scripts/testDb.js).');
+    t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
     return;
   }
 

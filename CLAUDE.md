@@ -1,8 +1,19 @@
 # workout-log
 
 Express + TypeScript + MySQL server at the repo root, React + Vite client under `client/`.
-They are **separate npm projects**: the client has its own `package.json` and `node_modules`,
-and Heroku installs it independently (`heroku-postbuild`).
+They are **separate pnpm projects**, not a workspace: the client has its own `package.json`,
+`pnpm-lock.yaml` and `node_modules`, and Heroku installs it independently (`heroku-postbuild`).
+
+Every fresh clone or worktree installs both before anything else:
+
+```
+pnpm install --frozen-lockfile
+(cd client && pnpm install --frozen-lockfile)
+```
+
+The pnpm version is pinned by `packageManager`; keep it the same in both `package.json` files.
+Each project's `pnpm-workspace.yaml` holds pnpm settings only. A new dependency with a build
+script fails the install until it is listed under `allowBuilds` there.
 
 Server/client shared shapes (zod schemas + their inferred types, or plain TS types for a
 server-computed response) live in `shared/` at the repo root, read by both tsconfigs. Client
@@ -16,19 +27,19 @@ because the hand-rolled equivalents are several times slower.
 
 | Command | What it does |
 |---|---|
-| `npm run typecheck` | Server types, via `tsgo` |
-| `npm run typecheck:client` | Client types, via `tsgo` (delegates into `client/`) |
-| `npm test` | Full server suite, ~500 tests |
-| `npm run test:file tests/foo.test.js` | One test file, the usual inner loop |
-| `npm run verify` | Both typechecks plus the full suite; the pre-commit gate |
+| `pnpm run typecheck` | Server types, via `tsgo` |
+| `pnpm run typecheck:client` | Client types, via `tsgo` (delegates into `client/`) |
+| `pnpm test` | Full server suite, ~500 tests |
+| `pnpm run test:file tests/foo.test.js` | One test file, the usual inner loop |
+| `pnpm run verify` | Both typechecks plus the full suite; the pre-commit gate |
 
 **Use `tsgo`, not `tsc`, for type checking.** It comes from the `@typescript/native-preview`
-dependency and is roughly 2x faster on the server and 6x on the client. `npm run build` still
+dependency and is roughly 2x faster on the server and 6x on the client. `pnpm run build` still
 uses `tsc`, because that one emits the deployed JavaScript and swapping the emitting compiler
 is a different risk from swapping a checker that only reports.
 
 `vite build` transpiles per file and does **not** check types across files, so a green client
-build proves imports resolve, not that types line up. Run `npm run typecheck:client` too.
+build proves imports resolve, not that types line up. Run `pnpm run typecheck:client` too.
 
 ## Tests
 
@@ -42,17 +53,17 @@ migrated automatically by `scripts/testDb.js`. Start the database first:
 docker compose up -d
 ```
 
-Without it, DB-backed tests **skip** rather than fail, so `npm test` still passes.
+Without it, DB-backed tests **skip** rather than fail, so `pnpm test` still passes.
 
 Two things to know before writing tests:
 
 - **`DB_NAME` must contain `_test`.** The harness refuses anything else, because `resetDb()`
   empties every table. To run concurrently with someone else, take your own schema:
-  `DB_NAME=workout_log_test_mine npm run test:file tests/foo.test.js`.
+  `DB_NAME=workout_log_test_mine pnpm run test:file tests/foo.test.js`.
 - **`resetDb()` uses `DELETE`, not `TRUNCATE`**, so `AUTO_INCREMENT` is not reset and ids
   climb across tests within a file. Never assert a literal id value.
 
-Test files share one schema and empty it between tests, which is why `npm test` passes
+Test files share one schema and empty it between tests, which is why `pnpm test` passes
 `--test-concurrency=1`. Leave that flag alone.
 
 Do not mock `pool.query` in tests that cover SQL. Most of these are characterization tests

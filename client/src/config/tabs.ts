@@ -1,6 +1,6 @@
 // Single source of truth for the four top-level "tools" (tabs). Keys must match
 // the server's TAB_KEYS in schemas/tabPreferences.ts (kept in sync by hand — the
-// client and server are separate npm projects). Consolidates constants that used
+// client and server are separate pnpm projects). Consolidates constants that used
 // to be duplicated in Workouts.tsx and NavDrawer.tsx.
 
 export const TABS = {

@@ -1,0 +1,5 @@
+# Gives client/ its own pnpm root, so installs here never resolve to the repo root.
+allowBuilds:
+  esbuild: true
+  # Ships prebuilt binaries; its install script only matters for source builds.
+  '@parcel/watcher': false
