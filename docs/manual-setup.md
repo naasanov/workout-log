@@ -1,0 +1,49 @@
+# Manual setup instructions
+
+Step-by-step instructions for the human tasks listed under "Manual setup" in [execution-plan.md](./execution-plan.md). Each `##` heading matches an item name there; the staging `/status` page shows these steps under that item.
+
+Secrets never go into chat. On the laptop, run `factory secret set NAME` for each value; the orchestrator on the factory box then sets it on the Heroku apps with `heroku-app <app> config:set NAME`.
+
+## Staging environment
+1. The overhaul stages on `peak-ui-overhaul-review` (https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com), built from the `overhaul/peak` branch.
+2. To copy production data into its database, run `! bash /tmp/peak-db/copy.sh` in the orchestrator's session. It backs up the staging database first, then copies prod over it, printing only row counts.
+
+## Email provider
+1. Go to https://resend.com and click **Sign up**. Create the account with your email or GitHub.
+2. In the dashboard sidebar, open **Domains** and click **Add Domain**.
+3. Enter the sending domain. Use a subdomain so app email doesn't affect the main domain's reputation, e.g. `send.peakhq.me`. Pick **US East**, then click **Add**.
+4. Resend shows a list of DNS records (an MX record and TXT records for SPF and DKIM). Leave that page open and tell the orchestrator the domain is added; it adds the records at the DNS host with your approval. If it can't reach the DNS host, add each record yourself exactly as shown (type, name, value).
+5. Back on the domain page, click **Verify DNS Records**. Verification takes from a few minutes to a few hours; wait until the domain shows **Verified**.
+6. Open **API Keys** and click **Create API Key**. Name it `Peak production`, set permission to **Sending access**, and limit it to the verified domain. Copy the key right away (it's shown only once).
+7. On the laptop, run `factory secret set RESEND_API_KEY` and paste it. Repeat step 6 for a `Peak staging` key and store it as `RESEND_API_KEY_STAGING`.
+8. Tell the orchestrator it's done; it sends a test email from staging to confirm.
+
+## Google sign-in setup
+1. Go to https://console.cloud.google.com, signed in as the Google account that should own the project.
+2. Create a project: project picker (top left) > **New project** > name it `Peak` > **Create**. Make sure it is selected afterwards.
+3. Configure the consent screen: **APIs & Services > OAuth consent screen** (also labelled **Google Auth Platform**) > **Get started**.
+   - App name `Peak`, user support email: yours. Audience: **External**. Contact email: yours. Agree and **Create**.
+   - **Branding**: app home page `https://peakhq.me`, authorized domain `peakhq.me`. Save.
+   - **Data access > Add or remove scopes**: add `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`. Save.
+   - **Audience > Publishing status**: click **Publish app** to move it to **In production**. These scopes need no Google verification.
+4. Create the OAuth client: **Clients** > **Create client** > type **Web application**, name `Peak web`.
+   - Authorized JavaScript origins: `https://peakhq.me`, `https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com`, `http://localhost:3001`
+   - Authorized redirect URIs: the orchestrator gives you the exact list when 2.1 reaches Google sign-in.
+   - Click **Create**.
+5. On the laptop, run `factory secret set GOOGLE_CLIENT_ID` and `factory secret set GOOGLE_CLIENT_SECRET` with the two values shown.
+6. Tell the orchestrator it's done.
+
+## Heroku read access
+1. On the laptop, run `heroku authorizations:create --description "Peak cost dashboard"` and copy the token.
+2. Run `factory secret set HEROKU_BILLING_TOKEN` and paste it.
+
+## Demo account
+1. Sign up on staging with a dedicated email (e.g. `demo@peakhq.me`).
+2. Tell the orchestrator; it seeds realistic workouts, meals and weigh-ins into the account.
+
+## Shortcut templates
+1. In the iOS Shortcuts app, build the **Log weight** and **Log food** shortcuts against the public API (the orchestrator provides the exact endpoints and fields in 5.3).
+2. Share each one as an iCloud link and give the links to the orchestrator.
+
+## Real account for Phase 9
+1. Confirm which account the final walkthrough uses: your real account on staging after a fresh prod copy, or a dedicated copy of it.
