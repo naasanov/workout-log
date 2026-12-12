@@ -82,7 +82,7 @@ Parallel group 4A
 - **4.2 Sheet, composer, and Chat History.** Peeking handle, floating button, desktop right panel, header menu (New chat, Chat history, Send feedback), composer with plus menu, example prompts, Chat History inside the sheet (search, three-dot rename and delete), auto titles. Status: Not started
 - **4.3 Streaming robustness.** **[API]** Resumable replies, stop, queued messages, error and stall handling with Retry and Reconnect. Status: Not started
 - **4.4 Proposals.** **[API]** Nested batch cards, one transactional endpoint with plan IDs, in-card editing, revise and dismiss, Confirm all, expiry on archive, failed-confirm retry, Undo toast after confirming (about 8 seconds; reverses a whole batch by its plan ID), append-only transcript. Status: Not started
-- **4.5 Tools and coverage.** **[API]** One union propose tool and one union read tool, generic tool renderer with hidden flags, full CRUD coverage across tools, context (units, active workout, bio, focus), lifting trend stats, UNC dining tool, and the assistant picking the meal itself when none is named (no fixed time-of-day rules). Status: Not started
+- **4.5 Tools and coverage.** **[API]** One union propose tool and one union read tool, generic tool renderer with hidden flags, full CRUD coverage across tools, context (units, active workout, bio, focus), lifting trend stats, UNC dining tool, and the assistant picking the meal itself when none is named (no fixed time-of-day rules). The assistant no longer proposes habit changes (decided 2026-12-12; the habits API and data stay). Status: Not started
 
 🛑 **GATE 4: Assistant review.** Status: Not started
 
@@ -124,6 +124,7 @@ Parallel group 6A
 - **0.1 audit decisions (decided 2026-12-12):** auth extends our own with revocable sessions (see 2.1); all four small infrastructure changes adopted (see 0.6 and the OpenAI project item); Google sign-in built new. Full findings below.
 - **Billed OpenAI cost (before 6.1 starts):** it already exists (the admin usage report pulls the OpenAI Costs API with the admin key), so the design doc's "Decided against #352" line is stale; 6.1 extends what exists.
 - **Account deletion and AI usage:** decided 2026-12-12: anonymize (see 2.1).
+- **Habits in the assistant:** decided 2026-12-12: the assistant drops habit proposals along with the habits UI (see 4.5).
 - **Feedback token:** the feedback GitHub token expires 2026-12-23, after which feedback submissions fail.
 - **Image redaction job:** the owner believes it is still in Heroku Scheduler (2026-12-12); 0.3's cleanup job is a chance to confirm.
 
