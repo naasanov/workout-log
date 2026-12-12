@@ -37,6 +37,12 @@ Secrets never go into chat. On the laptop, run `factory secret set NAME` for eac
 1. On the laptop, run `heroku authorizations:create --description "Peak cost dashboard"` and copy the token.
 2. Run `factory secret set HEROKU_BILLING_TOKEN` and paste it.
 
+## OpenAI project for staging
+1. Go to https://platform.openai.com, open the project picker (top left) and click **Create project**. Name it `Peak staging`.
+2. In that project, open **API keys** > **Create new secret key**, name it `Peak staging`, and copy it.
+3. On the laptop, run `factory secret set OPENAI_API_KEY_STAGING` and paste it. The orchestrator sets it as OPENAI_API_KEY on the staging and overhaul apps.
+4. Switch back to the production project, open **Settings > General**, copy the **Project ID** (starts with `proj_`), and send it to the orchestrator; it is not secret. It goes on prod as OPENAI_PROJECT_ID so billed cost counts only prod.
+
 ## Demo account
 1. Sign up on staging with a dedicated email (e.g. `demo@peakhq.me`).
 2. Tell the orchestrator; it seeds realistic workouts, meals and weigh-ins into the account.
