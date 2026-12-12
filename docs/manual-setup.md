@@ -6,7 +6,7 @@ Secrets never go into chat. On the laptop, run `factory secret set NAME` for eac
 
 ## Staging environment
 1. The overhaul stages on `peak-ui-overhaul-review` (https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com), built from the `overhaul/peak` branch.
-2. To copy production data into its database, run `! bash /tmp/peak-db/copy.sh` in the orchestrator's session. It backs up the staging database first, then copies prod over it, printing only row counts.
+2. Production data was copied into its database on 2026-12-12 by `/tmp/peak-db/copy.sh` on the factory box (backs up staging first, prints only row counts). Rerun it for a fresher copy.
 
 ## Email provider
 1. Go to https://resend.com and click **Sign up**. Create the account with your email or GitHub.
