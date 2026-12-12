@@ -7,7 +7,7 @@ export const WWW_HOST = 'www.peakhq.me';
 
 // Real client-side routes the SPA renders (see client/src/App.tsx). '/' also
 // carries `?tab=` query params, which Express route matching ignores.
-export const SPA_ROUTES = ['/', '/workout-log', '/sign-in', '/sign-up'];
+export const SPA_ROUTES = ['/', '/workout-log', '/sign-in', '/sign-up', '/status'];
 
 // Redirects the www host to the bare apex domain, preserving path and query.
 // Keyed on the Host header (req.hostname), which Heroku forwards unchanged, so
@@ -40,6 +40,9 @@ export function mountSiteRouting(app: import('express').Express, buildDir: strin
     const indexHtml = path.join(buildDir, 'index.html');
 
     app.get(SPA_ROUTES, (req: Request, res: Response) => {
+        // The public build-status page stays out of search results; the client
+        // also sets a robots meta tag, this covers crawlers that skip the JS.
+        if (req.path === '/status') res.set('X-Robots-Tag', 'noindex');
         res.sendFile(indexHtml);
     });
 
