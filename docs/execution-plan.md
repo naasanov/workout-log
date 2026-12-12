@@ -124,7 +124,7 @@ Parallel group 6A
 
 # Open questions
 - **0.1 audit decisions (decided 2026-12-12):** every recommendation adopted. Auth extends our own with revocable sessions (2.1); CI, time zone, Node 24, Express 5, validation convention and shared pure logic (0.6); one maintenance job (0.3); DOUBLE weight columns (0.4); longer names (3.7); one server-owned assistant run (4.0); separate OpenAI project (manual item); Google sign-in built new. Full findings below.
-- **Billed OpenAI cost (before 6.1 starts):** it already exists (the admin usage report pulls the OpenAI Costs API with the admin key), so the design doc's "Decided against #352" line is stale; 6.1 extends what exists.
+- **Billed OpenAI cost (before 6.1 starts):** it already exists (the admin usage report pulls the OpenAI Costs API with the admin key), so the stale "Decided against #352" line was removed from the design doc (2026-12-12); 6.1 extends what exists.
 - **Account deletion and AI usage:** decided 2026-12-12: anonymize (see 2.1).
 - **Habits in the assistant:** decided 2026-12-12: the assistant drops habit proposals along with the habits UI (see 4.5).
 - **Feedback token:** the feedback GitHub token expires 2026-12-23, after which feedback submissions fail.
