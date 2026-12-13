@@ -7,6 +7,9 @@ import { User } from "../types";
 import { tabPreferencesSchema } from "../schemas/tabPreferences";
 import { getTabPreferences, putTabPreferences } from "../services/tabPreferences";
 import { agentInstructionsSchema } from "../shared/agentInstructions";
+import { z } from "zod";
+import { parseBody } from "../utils/validate";
+import { isValidTimeZone } from "../services/time/userToday";
 
 const router = Router();
 router.use(authenticateToken);
@@ -81,6 +84,26 @@ router.put('/agent-instructions', async (req, res): Promise<any> => {
     });
 });
 
+const timeZoneSchema = z.object({
+    timeZone: z.string().refine(isValidTimeZone, 'must be a valid IANA time zone such as America/New_York'),
+});
+
+// Reference example of the validation convention (utils/validate.ts): the
+// handler throws on bad input and the central error middleware answers 400.
+router.put('/time-zone', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const { timeZone } = parseBody(timeZoneSchema, req);
+    try {
+        await pool.query<ResultSetHeader>(
+            'UPDATE users SET time_zone = ? WHERE user_uuid = UUID_TO_BIN(?);',
+            [timeZone, uuid],
+        );
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+    return res.status(200).json({ data: { timeZone }, message: "Time zone saved" });
+});
+
 // Read
 router.get('/', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;
@@ -88,7 +111,7 @@ router.get('/', async (req, res): Promise<any> => {
     let data: RowDataPacket;
     try {
         [[data]] = await pool.query<RowDataPacket[]>(`
-            SELECT BIN_TO_UUID(user_uuid) AS uuid, email
+            SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone AS timeZone
             FROM users
             WHERE user_uuid = UUID_TO_BIN(?);
         `, [uuid])

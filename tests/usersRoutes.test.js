@@ -33,7 +33,7 @@ test('users routes', async (t) => {
     const res = await fetch(`${baseUrl}/api/users`, { headers: user.authHeader() });
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body.data, { uuid: user.uuid, email: user.email });
+    assert.deepEqual(body.data, { uuid: user.uuid, email: user.email, timeZone: null });
   });
 
   await t.test('cross-user and legacy routes are gone', async () => {

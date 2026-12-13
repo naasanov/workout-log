@@ -17,6 +17,7 @@
  * gram equivalent at all — `quantity` IS the serving count and `grams` is
  * always `null`. Same shape, same handlers, one extra branch.
  */
+import { round2, scaleMacros } from '../../../../shared/pure/macros.ts';
 import type { FoodSearchResult, FoodPortion, Per100g, IngredientInput, IngredientSource } from './types';
 
 // ---------------------------------------------------------------------------
@@ -87,25 +88,14 @@ export function emptyRow(): EditorRow {
   };
 }
 
-export function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+export { round2 };
 
 /** Recompute a row's macros from its per100g snapshot and effective grams. */
 export function recomputeMacros(
   per100g: Per100g,
   grams: number,
 ): Pick<EditorRow, 'calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g' | 'sugar_g' | 'sodium_mg'> {
-  const factor = grams / 100;
-  return {
-    calories: round2(per100g.calories * factor),
-    protein_g: round2(per100g.protein_g * factor),
-    carbs_g: round2(per100g.carbs_g * factor),
-    fat_g: round2(per100g.fat_g * factor),
-    fiber_g: per100g.fiber_g != null ? round2(per100g.fiber_g * factor) : null,
-    sugar_g: per100g.sugar_g != null ? round2(per100g.sugar_g * factor) : null,
-    sodium_mg: per100g.sodium_mg != null ? round2(per100g.sodium_mg * factor) : null,
-  };
+  return scaleMacros(per100g, grams / 100);
 }
 
 /**
@@ -118,16 +108,7 @@ export function recomputeServingMacros(
   perServing: Per100g,
   quantity: number,
 ): Pick<EditorRow, 'calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g' | 'sugar_g' | 'sodium_mg'> {
-  const factor = quantity;
-  return {
-    calories: round2(perServing.calories * factor),
-    protein_g: round2(perServing.protein_g * factor),
-    carbs_g: round2(perServing.carbs_g * factor),
-    fat_g: round2(perServing.fat_g * factor),
-    fiber_g: perServing.fiber_g != null ? round2(perServing.fiber_g * factor) : null,
-    sugar_g: perServing.sugar_g != null ? round2(perServing.sugar_g * factor) : null,
-    sodium_mg: perServing.sodium_mg != null ? round2(perServing.sodium_mg * factor) : null,
-  };
+  return scaleMacros(perServing, quantity);
 }
 
 // ---------------------------------------------------------------------------
@@ -203,16 +184,7 @@ export function scaleRowMacros(
       sodium_mg: row.sodium_mg,
     };
   }
-  const factor = newAmount / currentAmount;
-  return {
-    calories: round2(row.calories * factor),
-    protein_g: round2(row.protein_g * factor),
-    carbs_g: round2(row.carbs_g * factor),
-    fat_g: round2(row.fat_g * factor),
-    fiber_g: row.fiber_g != null ? round2(row.fiber_g * factor) : null,
-    sugar_g: row.sugar_g != null ? round2(row.sugar_g * factor) : null,
-    sodium_mg: row.sodium_mg != null ? round2(row.sodium_mg * factor) : null,
-  };
+  return scaleMacros(row, newAmount / currentAmount);
 }
 
 /**

@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 
+import { errorHandler, defaultEmptyBody } from './middleware/errorHandler';
 import { redirectWwwToApex, mountSiteRouting } from './middleware/siteRouting';
 import users from './routes/users';
 import sections from './routes/sections';
@@ -31,6 +32,7 @@ app.use(redirectWwwToApex);
 // max-1024px JPEG client-side), which exceed express.json's default 100kb limit.
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: false, limit: '10mb' }));
+app.use(defaultEmptyBody);
 app.use(cookieParser());
 app.use(cors({
     credentials: true,
@@ -61,6 +63,7 @@ app.get('/api', (req, res) => {
 })
 
 mountSiteRouting(app, clientBuildDir);
+app.use(errorHandler);
 
 const port = process.env.PORT || 4000;
 app.listen(port, () => {

@@ -3,6 +3,7 @@ import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { Router } from 'express';
 import { parseISO } from 'date-fns';
 import pool from '../database';
+import { resolveEntryDate } from '../services/time/userToday';
 import handleSqlError from '../utils/handleSqlError';
 import { validateId, validateLabel, validateVariation } from '../utils/validation';
 import { authenticateApiKey, hashApiKey } from '../middleware/apiKey';
@@ -600,9 +601,7 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
         return res.status(400).json({ message: 'prompt is required and must be a non-empty string' });
     }
 
-    const selectedDate = (date && /^\d{4}-\d{2}-\d{2}$/.test(date))
-        ? date
-        : new Date().toISOString().slice(0, 10);
+    const selectedDate = await resolveEntryDate(uuid, date);
 
     // Build a single user message — include the image as a data URL part if provided
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

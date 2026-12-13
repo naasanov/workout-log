@@ -4,13 +4,20 @@ import SignUp from './pages/SignUp';
 import StatusPage from './features/status/StatusPage';
 import ErrorProvider from './context/ErrorProvider';
 import UserProvider from './context/UserProvider';
+import useTimeZoneSync from './hooks/useTimeZoneSync';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+
+function TimeZoneSync() {
+  useTimeZoneSync();
+  return null;
+}
 
 function App() {
 
   return (
     <>
       <UserProvider>
+        <TimeZoneSync />
         <ErrorProvider>
           <BrowserRouter>
             <Routes>

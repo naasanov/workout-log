@@ -7,6 +7,7 @@ import { useUser } from '../context/UserProvider';
 import Modal from './Modal';
 import styles from '../styles/WeightGraphModal.module.scss';
 import type { VariationData } from './variation/Variation';
+import { estimate1RM } from '../../../shared/pure/oneRepMax.ts';
 
 // Single global flag shared by every variation graph — not per-variation.
 // Switching one graph to "Weight" switches all of them.
@@ -41,15 +42,6 @@ function writeStoredMetric(metric: Metric) {
   } catch {
     // Best-effort; nothing to do if storage is unavailable.
   }
-}
-
-// Epley formula. When reps is null/undefined/0 we have no rep data for that
-// point (pre-existing history rows never recorded reps), so the est. 1RM is
-// just the weight itself rather than an extrapolation.
-function estimate1RM(weight: number | null, reps: number | null): number | null {
-  if (weight == null) return null;
-  if (!reps) return Math.round(weight);
-  return Math.round(weight * (1 + reps / 30));
 }
 
 type GraphTooltipProps = {

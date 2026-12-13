@@ -18,7 +18,8 @@ script fails the install until it is listed under `allowBuilds` there.
 Server/client shared shapes (zod schemas + their inferred types, or plain TS types for a
 server-computed response) live in `shared/` at the repo root, read by both tsconfigs. Client
 imports from `shared/` must be `import type` only, so no server runtime code (zod included)
-reaches the client bundle.
+reaches the client bundle. The exception is `shared/pure/`: zod-free, no node builtins, no imports
+from outside itself (enforced by `scripts/sharedPure.test.js`), so the client may import it at runtime.
 
 ## Validating a change
 
@@ -71,6 +72,10 @@ guarding a refactor, and a mock only asserts the query string was retyped identi
 
 ## Conventions that bite
 
+- **Validation.** Parse input with `parseBody` / `parseQuery` / `parseParams` (or the `validate({ body, query, params })`
+  middleware) from `utils/validate.ts`. They throw `ValidationError`, which the error middleware at the end of
+  `index.ts` answers with 400 `{ message, fieldErrors }` (`fieldErrors` keyed by dotted field path), so handlers
+  just throw. Every [API] task converts the routes it touches to this; `PUT /api/users/time-zone` is the example.
 - **Ownership scoping.** Every query is scoped by `user_uuid`, and a resource belonging to
   another user returns **404, not 403**, so ids stay unenumerable. Only `sections` carries
   `user_uuid` in the workouts tree; movements and variations reach it by joining up through

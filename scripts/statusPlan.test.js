@@ -1,6 +1,6 @@
 // Unit tests for the /status page parsers (client/src/features/status). Pure
-// string logic, no database. Parses the real docs/ files so a format drift in
-// the plan breaks here instead of silently blanking the page.
+// string logic, no database. Content assertions use a frozen copy of the plan in
+// scripts/fixtures/status; the live docs/ files get format checks only.
 'use strict';
 
 const test = require('node:test');
@@ -10,9 +10,10 @@ const path = require('node:path');
 const { parsePlan, classifyStatus, allItems, currentItem } = require('../client/src/features/status/plan.ts');
 const { parseSetupDoc, findSection, tokenizeInline, parseBlocks, resolveHref } = require('../client/src/features/status/markup.ts');
 
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8');
-const plan = parsePlan(read('execution-plan.md'));
-const sections = parseSetupDoc(read('manual-setup.md'));
+const readFixture = (f) => fs.readFileSync(path.join(__dirname, 'fixtures', 'status', f), 'utf8');
+const readLive = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8');
+const plan = parsePlan(readFixture('execution-plan.md'));
+const sections = parseSetupDoc(readFixture('manual-setup.md'));
 
 test('classifyStatus maps leading words to kinds', () => {
   assert.equal(classifyStatus('Done (2026-12-12)'), 'done');
@@ -34,14 +35,15 @@ test('phases parse in order with their titles', () => {
 
 test('tasks carry id, title, group and status', () => {
   const p0 = plan.phases[0];
-  assert.deepEqual(p0.items.map((i) => i.id), ['0.1', '0.5', '0.2', '0.3', '0.4']);
+  assert.deepEqual(p0.items.map((i) => i.id), ['0.1', '0.5', '0.2', '0.3', '0.4', '0.6']);
   const audit = p0.items[0];
   assert.equal(audit.title, 'Repo audit and baseline');
   assert.equal(audit.group, '0A');
   assert.equal(audit.status.kind, 'done');
   assert.ok(!audit.description.includes('Status:'));
-  assert.equal(p0.items[1].status.kind, 'in-progress');
-  assert.equal(p0.items[2].status.kind, 'not-started');
+  assert.equal(p0.items[1].status.kind, 'done');
+  assert.equal(p0.items[2].status.kind, 'in-progress');
+  assert.equal(p0.items[3].status.kind, 'not-started');
   // Phases with no "Parallel group" line leave group unset.
   assert.equal(plan.phases[8].items[0].group, undefined);
 });
@@ -62,7 +64,7 @@ test('manual items strip the stop-sign marker and keep statuses', () => {
     'Email provider',
     'Google sign-in setup',
     'Heroku read access',
-    'OpenAI billing access',
+    'OpenAI project for staging',
     'Demo account',
     'Shortcut templates',
     'Real account for Phase 9',
@@ -77,7 +79,6 @@ test('manual items strip the stop-sign marker and keep statuses', () => {
 
 test('every manual item has a matching manual-setup.md section with steps', () => {
   for (const item of plan.manual) {
-    if (item.name === 'OpenAI billing access') continue; // no steps written yet
     const section = findSection(sections, item.name);
     assert.ok(section, `no section for ${item.name}`);
     assert.ok(parseBlocks(section.body).some((b) => b.type === 'list'));
@@ -85,7 +86,7 @@ test('every manual item has a matching manual-setup.md section with steps', () =
 });
 
 test('open questions stop at the first ## subheading', () => {
-  assert.equal(plan.questions.length, 5);
+  assert.equal(plan.questions.length, 6);
   assert.match(plan.questions[0], /^\*\*0\.1 audit decisions/);
   assert.ok(plan.questions.every((q) => !q.startsWith('Express')));
   assert.equal(plan.audit.title, '0.1 audit (2026-12-12)');
@@ -93,7 +94,20 @@ test('open questions stop at the first ## subheading', () => {
 });
 
 test('currentItem is the first item that is not done', () => {
-  assert.equal(currentItem(plan).id, '0.5');
+  assert.equal(currentItem(plan).id, '0.2');
+});
+
+test('the live plan and manual-setup docs keep a parseable shape', () => {
+  const live = parsePlan(readLive('execution-plan.md'));
+  const liveSections = parseSetupDoc(readLive('manual-setup.md'));
+  assert.deepEqual(live.phases.map((p) => p.number), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  for (const item of allItems(live)) {
+    assert.ok(item.type === 'gate' || /^\d+\.\d+$/.test(item.id), `bad id ${item.id}`);
+    assert.ok(item.status.kind, `no status on ${item.id ?? item.number}`);
+  }
+  assert.ok(live.manual.length > 0);
+  for (const item of live.manual) assert.ok(findSection(liveSections, item.name), `no section for ${item.name}`);
+  assert.ok(currentItem(live));
 });
 
 test('parsePlan never throws on garbage and handles Awaiting owner', () => {
