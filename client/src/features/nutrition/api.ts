@@ -202,60 +202,6 @@ export function useDuplicateCustomFood() {
   });
 }
 
-// ---- Chat transcripts (server-persisted; DB is source of truth, #15/#17) ----
-// Messages are stored/returned as AI SDK UIMessage objects (parts-based). Typed
-// loosely here so this file doesn't depend on @ai-sdk/react's UIMessage generic;
-// the chat component casts to its own UIMessage[] on load.
-export type StoredChatMessage = {
-  id: string;
-  role: 'user' | 'assistant' | 'system';
-  parts: unknown[];
-  // 'streaming' assistant rows that ended without an onFinish are flagged so the
-  // client can render an "interrupted" marker (#15).
-  interrupted?: boolean;
-};
-
-/** Load the persisted transcript for a local day (newest run last). */
-export async function fetchTranscript(date: string): Promise<StoredChatMessage[]> {
-  const res = await clientApi.get('/nutrition/chat/transcript', { params: { date } });
-  return res.data.data ?? [];
-}
-
-/** Clear the chat for a local day (DB + the client should also drop its cache). */
-export async function clearTranscript(date: string): Promise<void> {
-  await clientApi.delete('/nutrition/chat/transcript', { params: { date } });
-}
-
-// ---- Proposal resolutions (#186) ----
-// Server-side persistence for propose_entry / propose_custom_food accept/deny
-// state, so a re-fetched transcript doesn't render an already-resolved
-// proposal as pending again. localStorage remains the fast optimistic path in
-// AgentChat.tsx; these calls are the source-of-truth writes/reads.
-export type ProposalResolution = {
-  toolCallId: string;
-  kind: 'entry' | 'custom_food';
-  status: 'confirmed' | 'denied';
-  displayName: string | null;
-};
-
-/** Load all resolved proposals for a local day. */
-export async function fetchResolutions(date: string): Promise<ProposalResolution[]> {
-  const res = await clientApi.get('/nutrition/chat/resolutions', { params: { date } });
-  const rows = (res.data.data ?? []) as { tool_call_id: string; kind: 'entry' | 'custom_food'; status: 'confirmed' | 'denied'; display_name: string | null }[];
-  return rows.map(r => ({ toolCallId: r.tool_call_id, kind: r.kind, status: r.status, displayName: r.display_name }));
-}
-
-/** Record a single proposal's resolution. */
-export async function saveResolution(
-  date: string,
-  toolCallId: string,
-  kind: 'entry' | 'custom_food',
-  status: 'confirmed' | 'denied',
-  displayName: string | null = null,
-): Promise<void> {
-  await clientApi.post('/nutrition/chat/resolutions', { date, toolCallId, kind, status, displayName });
-}
-
 // ---- App feedback (#1): POST always stores the row in a feedback table,
 // then creates a GitHub issue server-side when GITHUB_TOKEN is configured;
 // a failed issue creation surfaces as a thrown error below (#397).

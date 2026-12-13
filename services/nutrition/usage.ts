@@ -159,80 +159,6 @@ export async function recordUsage(
   }
 }
 
-export interface UserUsageTotals {
-  requestCount: number;
-  totalInputTokens: number;
-  totalOutputTokens: number;
-  totalReasoningTokens: number;
-  totalTokens: number;
-  totalCostUsd: number;
-}
-
-/** Return aggregated usage totals for the given user. */
-export async function getUserUsageTotals(userUuid: string): Promise<UserUsageTotals> {
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT
-       COUNT(*) AS requestCount,
-       COALESCE(SUM(input_tokens), 0)     AS totalInputTokens,
-       COALESCE(SUM(output_tokens), 0)    AS totalOutputTokens,
-       COALESCE(SUM(reasoning_tokens), 0) AS totalReasoningTokens,
-       COALESCE(SUM(total_tokens), 0)     AS totalTokens,
-       COALESCE(SUM(cost_usd), 0)         AS totalCostUsd
-     FROM ai_usage
-     WHERE user_uuid = UUID_TO_BIN(?)`,
-    [userUuid],
-  );
-  const row = rows[0];
-  return {
-    requestCount: Number(row.requestCount),
-    totalInputTokens: Number(row.totalInputTokens),
-    totalOutputTokens: Number(row.totalOutputTokens),
-    totalReasoningTokens: Number(row.totalReasoningTokens),
-    totalTokens: Number(row.totalTokens),
-    totalCostUsd: Number(row.totalCostUsd),
-  };
-}
-
-export interface AllUsersRow {
-  email: string;
-  userUuid: string;
-  requestCount: number;
-  totalInputTokens: number;
-  totalOutputTokens: number;
-  totalReasoningTokens: number;
-  totalTokens: number;
-  totalCostUsd: number;
-}
-
-/** Return per-user breakdown (all users). Only called for the owner. */
-export async function getAllUsersUsage(): Promise<AllUsersRow[]> {
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT
-       u.email,
-       BIN_TO_UUID(u.user_uuid) AS userUuid,
-       COUNT(a.id)                        AS requestCount,
-       COALESCE(SUM(a.input_tokens), 0)     AS totalInputTokens,
-       COALESCE(SUM(a.output_tokens), 0)    AS totalOutputTokens,
-       COALESCE(SUM(a.reasoning_tokens), 0) AS totalReasoningTokens,
-       COALESCE(SUM(a.total_tokens), 0)     AS totalTokens,
-       COALESCE(SUM(a.cost_usd), 0)         AS totalCostUsd
-     FROM users u
-     LEFT JOIN ai_usage a ON a.user_uuid = u.user_uuid
-     GROUP BY u.user_uuid, u.email
-     ORDER BY totalCostUsd DESC`,
-  );
-  return rows.map((row) => ({
-    email: row.email,
-    userUuid: row.userUuid,
-    requestCount: Number(row.requestCount),
-    totalInputTokens: Number(row.totalInputTokens),
-    totalOutputTokens: Number(row.totalOutputTokens),
-    totalReasoningTokens: Number(row.totalReasoningTokens),
-    totalTokens: Number(row.totalTokens),
-    totalCostUsd: Number(row.totalCostUsd),
-  }));
-}
-
 /** Look up a user's email by UUID (to compare against OWNER_EMAIL). */
 export async function getUserEmail(userUuid: string): Promise<string | null> {
   const [rows] = await pool.query<RowDataPacket[]>(
@@ -242,7 +168,7 @@ export async function getUserEmail(userUuid: string): Promise<string | null> {
   return rows.length > 0 ? (rows[0].email as string) : null;
 }
 
-// Owner-only aggregate report (routes/admin.ts). ai_usage.created_at is DATETIME, so a
+// Usage report aggregates (routes/usage.ts). ai_usage.created_at is DATETIME, so a
 // bare YYYY-MM-DD upper bound resolves to the next day's start compared with `<`, as
 // resolveTo in services/bodyWeight/store.ts does.
 const BARE_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -256,9 +182,9 @@ function resolveRange(from: string, to: string): { fromValue: Date; toValue: Dat
   return { fromValue, toValue: parseISO(to), toOperator: '<=' };
 }
 
-// The full owner-usage report body (with `from`/`to`/`actualCost`) is the shared
-// OwnerUsageReport type; this narrower shape is just this function's own return value,
-// assembled into that full report by routes/admin.ts.
+// The full usage report body (with `from`/`to`/`actualCost`) is the shared
+// UsageReport type; this narrower shape is just this function's own return value,
+// assembled into that full report by routes/usage.ts.
 export interface UsageAggregate {
   totals: UsagePeriodStats;
   daily: DailyUsageStats[];
@@ -293,17 +219,19 @@ function toStats(row: RowDataPacket): UsagePeriodStats {
 }
 
 /**
- * Owner-only aggregate AI usage: totals, a per-day series, and a per-user
- * breakdown over [from, to] (both YYYY-MM-DD). Aggregated entirely in SQL.
- * `to` is treated as inclusive of the whole calendar day per resolveRange above.
- * When `userUuid` is given, totals and daily are narrowed to that user; byUser
- * always covers everyone in range regardless, so the filter list stays complete.
+ * Aggregate AI usage: totals, a per-day series, and a per-user breakdown over
+ * [from, to] (both YYYY-MM-DD), aggregated in SQL. `to` is inclusive of the whole
+ * calendar day per resolveRange above. When `userUuid` is given, totals and daily
+ * are narrowed to that user; byUser still covers everyone in range so the owner's
+ * filter list stays complete, unless `onlyThisUser` also narrows byUser to that user.
  */
-export async function getOwnerUsageReport(
+export async function getUsageReport(
   from: string,
   to: string,
   userUuid?: string,
+  onlyThisUser = false,
 ): Promise<UsageAggregate> {
+  const narrowByUser = onlyThisUser && userUuid;
   const { fromValue, toValue, toOperator } = resolveRange(from, to);
   const userFilter = userUuid ? 'AND user_uuid = UUID_TO_BIN(?)' : '';
   const rangeParams = userUuid ? [fromValue, toValue, userUuid] : [fromValue, toValue];
@@ -335,10 +263,10 @@ export async function getOwnerUsageReport(
        users.email AS email,${USAGE_STATS_SELECT}
      FROM ai_usage
      LEFT JOIN users ON users.user_uuid = ai_usage.user_uuid
-     WHERE created_at >= ? AND created_at ${toOperator} ?
+     WHERE created_at >= ? AND created_at ${toOperator} ? ${narrowByUser ? 'AND ai_usage.user_uuid = UUID_TO_BIN(?)' : ''}
      GROUP BY ai_usage.user_uuid, users.email
      ORDER BY costUsd DESC`,
-    [fromValue, toValue],
+    narrowByUser ? [fromValue, toValue, userUuid] : [fromValue, toValue],
   );
 
   return {
@@ -476,7 +404,7 @@ export function apportionBilledCost(
 }
 
 /** Narrows a full (unfiltered) apportionment to one user's share, mirroring how
- *  getOwnerUsageReport narrows `totals`/`daily` when a `userUuid` filter is given.
+ *  getUsageReport narrows `totals`/`daily` when a `userUuid` filter is given.
  *  `unattributedUsd`/`byUser` stay range-wide since neither belongs to one user. */
 export function narrowBilledCostToUser(full: ApportionedBilledCost, userUuid: string): BilledCostReport {
   const userDailyByDay = new Map(

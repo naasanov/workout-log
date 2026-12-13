@@ -285,7 +285,7 @@ router.post('/conversations/:id/resolutions', async (req, res): Promise<any> => 
 
   try {
     if (!(await requireOwnedConversation(uuid, id, res))) return;
-    await store.saveResolution(uuid, id, toolCallId, kind, status, (displayName as string | null) ?? null, null, result ?? null);
+    await store.saveResolution(uuid, id, toolCallId, kind, status, (displayName as string | null) ?? null, result ?? null);
     return res.status(204).send();
   } catch (error) {
     return handleSqlError(error, res);

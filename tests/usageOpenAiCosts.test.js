@@ -1,7 +1,7 @@
-// Tests for the actual-billed-cost overlay on routes/admin.ts's GET /usage
+// Tests for the actual-billed-cost overlay on routes/usage.ts's GET /usage
 // (#352 remainder), backed by services/nutrition/openaiCosts.ts. Exercises
 // real HTTP requests through the actual router against a real MySQL schema
-// for the estimate side, mirroring tests/adminUsage.test.js, but stubs
+// for the estimate side, mirroring tests/usageRoute.test.js, but stubs
 // global fetch for the external OpenAI Costs API call -- never mock
 // pool.query, only the outbound HTTP to a third party.
 //
@@ -9,7 +9,7 @@
 // reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
-// Run with: DB_NAME=workout_log_test_openaicost pnpm run test:file tests/adminOpenAiCosts.test.js
+// Run with: DB_NAME=workout_log_test_openaicost pnpm run test:file tests/usageOpenAiCosts.test.js
 'use strict';
 
 const test = require('node:test');
@@ -22,7 +22,7 @@ const db = require('../scripts/testDb');
 const realFetch = global.fetch;
 
 async function get(baseUrl, user, path) {
-  const res = await realFetch(`${baseUrl}/api/admin${path}`, {
+  const res = await realFetch(`${baseUrl}/api${path}`, {
     headers: user ? user.authHeader() : {},
   });
   const text = await res.text();
@@ -56,7 +56,7 @@ function jsonResponse(status, body) {
   };
 }
 
-test('admin usage actual-cost (OpenAI Costs API) overlay', async (t) => {
+test('usage actual-cost (OpenAI Costs API) overlay', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
     t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
@@ -64,9 +64,9 @@ test('admin usage actual-cost (OpenAI Costs API) overlay', async (t) => {
   }
 
   await db.setupTestDb();
-  const admin = db.requireTs('routes/admin.ts').default;
+  const usage = db.requireTs('routes/usage.ts').default;
   const { _clearActualCostCache } = db.requireTs('services/nutrition/openaiCosts.ts');
-  const { server, baseUrl } = await db.startTestServer('/api/admin', admin);
+  const { server, baseUrl } = await db.startTestServer('/api/usage', usage);
 
   const originalOwnerEmail = process.env.OWNER_EMAIL;
   const originalAdminKey = process.env.OPENAI_ADMIN_KEY;
@@ -212,7 +212,7 @@ test('admin usage actual-cost (OpenAI Costs API) overlay', async (t) => {
     assert.equal(body.data.actualCost.status, 'unavailable');
   });
 
-  await t.test('GET /usage still 404s a non-owner even when OPENAI_ADMIN_KEY is set', async () => {
+  await t.test('a non-owner never triggers the Costs API call and gets null actualCost and billedCost', async () => {
     const owner = await db.createTestUser();
     const other = await db.createTestUser();
     process.env.OWNER_EMAIL = owner.email;
@@ -221,8 +221,9 @@ test('admin usage actual-cost (OpenAI Costs API) overlay', async (t) => {
     global.fetch = async () => { fetchCalls += 1; throw new Error('should not be called'); };
 
     const { status, body } = await get(baseUrl, other, '/usage');
-    assert.equal(status, 404);
-    assert.equal(body.message, 'Not found');
+    assert.equal(status, 200);
+    assert.equal(body.data.actualCost, null);
+    assert.equal(body.data.billedCost, null);
     assert.equal(fetchCalls, 0);
   });
 });

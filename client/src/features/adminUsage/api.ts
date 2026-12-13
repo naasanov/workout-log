@@ -1,8 +1,8 @@
-// React Query hooks for the owner-only AI usage dashboard. Mirrors
+// React Query hooks for the AI usage dashboard. Mirrors
 // nutrition/api.ts: shared axios instance, { data, message } envelope unwrapped.
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import clientApi from '../../api/clientApi';
-import type { OwnerUsageReport } from './types';
+import type { UsageReport } from './types';
 
 export const adminUsageKeys = {
   // userUuid folds to 'all' when absent, so a call that omits it (like useIsOwner
@@ -12,18 +12,17 @@ export const adminUsageKeys = {
 };
 
 /**
- * Fetch the owner-only usage report for [from, to] (both YYYY-MM-DD), optionally
- * narrowed to one user. Any non-owner signed-in user gets a 404 from the server
- * (routes/admin.ts), so this query fails for them by design rather than
- * returning empty data.
+ * Fetch the usage report for [from, to] (both YYYY-MM-DD), optionally narrowed to one
+ * user. A non-owner gets a report limited to their own usage (routes/usage.ts), with
+ * `isOwner: false`.
  */
 export function useAdminUsageReport(from: string, to: string, enabled: boolean, userUuid?: string) {
   return useQuery({
     queryKey: adminUsageKeys.report(from, to, userUuid),
-    queryFn: async (): Promise<OwnerUsageReport> => {
+    queryFn: async (): Promise<UsageReport> => {
       const params: Record<string, string> = { from, to };
       if (userUuid) params.userUuid = userUuid;
-      const res = await clientApi.get('/admin/usage', { params });
+      const res = await clientApi.get('/usage', { params });
       return res.data.data;
     },
     enabled,
@@ -35,14 +34,14 @@ export function useAdminUsageReport(from: string, to: string, enabled: boolean, 
 }
 
 /**
- * Whether the signed-in user is the owner, read from GET /admin/usage succeeding (anyone
- * else gets 404). Shares the dashboard's default-range query key, so opening the
- * dashboard costs no second request. Undefined while in flight.
+ * Whether the signed-in user is the owner, read from the report's `isOwner` flag. Shares
+ * the dashboard's default-range query key, so opening the dashboard costs no second
+ * request. Undefined while in flight.
  */
 export function useIsOwner(from: string, to: string, loggedIn: boolean): boolean | undefined {
   const query = useAdminUsageReport(from, to, loggedIn);
   if (!loggedIn) return false;
-  if (query.isSuccess) return true;
+  if (query.isSuccess) return query.data.isOwner;
   if (query.isError) return false;
   return undefined;
 }

@@ -10,7 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "seed:dev": "node scripts/seedDev.js",
     "db:setup": "pnpm run migrate && pnpm run seed:dev",
-    "redact-chat-images": "node scripts/redactOldChatImages.js",
+    "maintenance": "node scripts/maintenance.js",
     "backfill-feedback-issue-numbers": "node scripts/backfillFeedbackIssueNumbers.js",
     "test": "node --test --test-concurrency=1 scripts/*.test.js tests/*.test.js",
     "test:file": "node --test --test-concurrency=1",

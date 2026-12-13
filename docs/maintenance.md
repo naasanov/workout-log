@@ -1,0 +1,15 @@
+# Maintenance job
+
+`scripts/maintenance.js` (`pnpm run maintenance`) is the one scheduled job. It runs, in order:
+`deleteExpiredArchivedChats` (archived chats past `expires_at`, 30 days after archiving, with their messages
+and proposal resolutions), `purgeExpiredTokens` (refresh tokens past `expires_at`), and `redactChatImages`
+(images older than 6 hours, tool payloads older than 7 days, then `OPTIMIZE TABLE`). A failing job is logged
+and the rest still run; the exit code is non-zero if any failed.
+
+Register it once in Heroku Scheduler: open the add-on dashboard (`heroku addons:open scheduler`), add a job
+with `pnpm run maintenance`, frequency daily, at an off-peak hour, on the production app. Then confirm the job
+is listed and check the next run's log for `[maintenance]` lines. Remove any older `redact-chat-images` job.
+
+Run it by hand against a local database with `node scripts/maintenance.js` (same `DB_*` convention as
+`scripts/migrate.js`; `JAWSDB_URL` wins when set, so unset it unless you mean to hit that database).
+Tests: `pnpm run test:file tests/maintenance.test.js`.

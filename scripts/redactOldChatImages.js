@@ -1,22 +1,10 @@
-// Nightly retention job for chat_messages. Keeps the table (and the DB as a
+// Retention job for chat_messages. Keeps the table (and the DB as a
 // whole) under the JawsDB storage quota (1 GB on the current plan) by
 // (1) redacting old embedded chat images and (2) trimming old tool-call
 // payloads, then reclaiming the freed InnoDB pages with OPTIMIZE TABLE.
 //
-// ============================================================================
-// !!! THIS JOB MUST BE REGISTERED WITH HEROKU SCHEDULER — IT DOES NOT SELF-
-// !!! SCHEDULE. Run once per deploy/setup:
-// !!!
-// !!!   heroku addons:open scheduler   (or the Scheduler dashboard tab)
-// !!!   Add job -> Every day at <off-peak time> ->
-// !!!     pnpm run redact-chat-images
-// !!!
-// !!! This exact gap — the script existing and working, but nobody ever
-// !!! adding it to Scheduler — is *why this incident happened a second time*
-// !!! after the first redaction-only version of this script was written and
-// !!! merged. Confirm the job is actually listed in `heroku addons:open
-// !!! scheduler` after deploying this change, not just that this file exists.
-// ============================================================================
+// Runs as the `redactChatImages` job of scripts/maintenance.js, which Heroku
+// Scheduler runs daily (see docs/maintenance.md). It does not self-schedule.
 //
 // --- Incident history (read this before touching the retention logic) -----
 //
@@ -107,10 +95,9 @@
 // depending on what time within the day a message was posted. `created_at`
 // gives a true, hour-precision age.
 //
-// Run manually with: node scripts/redactOldChatImages.js
-// (Same connection convention as scripts/migrate.js: JAWSDB_URL if set,
-// otherwise discrete DB_HOST/DB_PORT/DB_USERNAME/DB_PASSWORD/DB_NAME env
-// vars, matching database.ts.)
+// Run manually with: pnpm run maintenance (all jobs).
+// Connection convention matches scripts/migrate.js: JAWSDB_URL if set,
+// otherwise discrete DB_HOST/DB_PORT/DB_USERNAME/DB_PASSWORD/DB_NAME env vars.
 'use strict';
 
 const mysql = require('mysql2/promise');
@@ -343,10 +330,8 @@ async function optimizeTable(pool, log = console) {
   }
 }
 
-async function run() {
-  const pool = await connect();
-  const now = new Date();
-
+/** Runs the whole retention pass on `pool`; the caller owns the pool's lifecycle. */
+async function runChatRetention(pool, now = new Date()) {
   const imageRetentionHours = envPositiveInt('CHAT_IMAGE_RETENTION_HOURS', 6);
   const toolPayloadRetentionDays = envPositiveInt('CHAT_TOOLPAYLOAD_RETENTION_DAYS', 7);
   const imageCutoff = hoursAgo(now, imageRetentionHours);
@@ -361,59 +346,50 @@ async function run() {
       `(${toolPayloadRetentionDays}d)`,
   );
 
+  let sizeBefore = null;
   try {
-    let sizeBefore = null;
-    try {
-      sizeBefore = await getDbSizeBytes(pool);
-      logSize('before', sizeBefore);
-    } catch (err) {
-      console.error('[redact-chat-images] failed to measure DB size before cleanup:', err);
-    }
-
-    const imageStats = await runImageRedactionPass(pool, imageCutoff);
-    console.log(
-      `[redact-chat-images] images: scanned=${imageStats.scanned} redacted=${imageStats.redacted} ` +
-        `bytesFreed=${imageStats.bytesFreed}`,
-    );
-
-    const toolStats = await runToolPayloadTrimPass(pool, toolPayloadCutoff);
-    console.log(
-      `[redact-chat-images] tool payloads: scanned=${toolStats.scanned} trimmed=${toolStats.trimmed} ` +
-        `bytesFreed=${toolStats.bytesFreed}`,
-    );
-
-    await optimizeTable(pool);
-
-    let sizeAfter = null;
-    try {
-      sizeAfter = await getDbSizeBytes(pool);
-      logSize('after', sizeAfter);
-    } catch (err) {
-      console.error('[redact-chat-images] failed to measure DB size after cleanup:', err);
-    }
-
-    if (sizeAfter && sizeAfter.total >= QUOTA_BYTES * WARN_RATIO) {
-      console.warn(
-        `[redact-chat-images] WARNING: DB size ${formatMb(sizeAfter.total)}MB is at or above ` +
-          `${Math.round(WARN_RATIO * 100)}% of the ${formatMb(QUOTA_BYTES)}MB JawsDB quota. ` +
-          'If this keeps climbing, INSERT will be revoked again — investigate before that ' +
-          'happens, do not wait for the next incident.',
-      );
-    }
-  } finally {
-    await pool.end();
+    sizeBefore = await getDbSizeBytes(pool);
+    logSize('before', sizeBefore);
+  } catch (err) {
+    console.error('[redact-chat-images] failed to measure DB size before cleanup:', err);
   }
-}
 
-if (require.main === module) {
-  run().catch((err) => {
-    console.error('[redact-chat-images] failed:', err);
-    process.exit(1);
-  });
+  const imageStats = await runImageRedactionPass(pool, imageCutoff);
+  console.log(
+    `[redact-chat-images] images: scanned=${imageStats.scanned} redacted=${imageStats.redacted} ` +
+      `bytesFreed=${imageStats.bytesFreed}`,
+  );
+
+  const toolStats = await runToolPayloadTrimPass(pool, toolPayloadCutoff);
+  console.log(
+    `[redact-chat-images] tool payloads: scanned=${toolStats.scanned} trimmed=${toolStats.trimmed} ` +
+      `bytesFreed=${toolStats.bytesFreed}`,
+  );
+
+  await optimizeTable(pool);
+
+  let sizeAfter = null;
+  try {
+    sizeAfter = await getDbSizeBytes(pool);
+    logSize('after', sizeAfter);
+  } catch (err) {
+    console.error('[redact-chat-images] failed to measure DB size after cleanup:', err);
+  }
+
+  if (sizeAfter && sizeAfter.total >= QUOTA_BYTES * WARN_RATIO) {
+    console.warn(
+      `[redact-chat-images] WARNING: DB size ${formatMb(sizeAfter.total)}MB is at or above ` +
+        `${Math.round(WARN_RATIO * 100)}% of the ${formatMb(QUOTA_BYTES)}MB JawsDB quota. ` +
+        'If this keeps climbing, INSERT will be revoked again — investigate before that ' +
+        'happens, do not wait for the next incident.',
+    );
+  }
+  return { images: imageStats, toolPayloads: toolStats, sizeBefore, sizeAfter };
 }
 
 module.exports = {
-  run,
+  connect,
+  runChatRetention,
   envPositiveInt,
   hoursAgo,
   daysAgo,

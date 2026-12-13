@@ -20,6 +20,18 @@ export function redirectWwwToApex(req: Request, res: Response, next: NextFunctio
     next();
 }
 
+// Sends *.herokuapp.com requests to the host named by the CANONICAL_HOST env var
+// with a 308, so the method and body survive. Unset (staging, review apps, local)
+// means no redirect. The env var is read per request.
+export function redirectHerokuappToCanonical(req: Request, res: Response, next: NextFunction): void {
+    const canonicalHost = process.env.CANONICAL_HOST?.trim();
+    if (canonicalHost && req.hostname.toLowerCase().endsWith('.herokuapp.com')) {
+        res.redirect(308, `https://${canonicalHost}${req.originalUrl}`);
+        return;
+    }
+    next();
+}
+
 const NOT_FOUND_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>

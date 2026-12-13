@@ -5,7 +5,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 
 import { errorHandler, defaultEmptyBody } from './middleware/errorHandler';
-import { redirectWwwToApex, mountSiteRouting } from './middleware/siteRouting';
+import { redirectWwwToApex, redirectHerokuappToCanonical, mountSiteRouting } from './middleware/siteRouting';
 import users from './routes/users';
 import sections from './routes/sections';
 import movements from './routes/movements';
@@ -19,7 +19,7 @@ import feedback from './routes/feedback';
 import feedbackAttachments from './routes/feedbackAttachments';
 import apiV1 from './routes/apiV1';
 import flags from './routes/flags';
-import admin from './routes/admin';
+import usage from './routes/usage';
 
 dotenv.config();
 
@@ -28,6 +28,7 @@ const clientBuildDir = path.join(__dirname, "..", "client", "build");
 // Ahead of everything else so a www.peakhq.me request never reaches static
 // files, cookies, or CORS under the wrong origin.
 app.use(redirectWwwToApex);
+app.use(redirectHerokuappToCanonical);
 // Chat messages can carry base64-encoded image attachments (downscaled to a
 // max-1024px JPEG client-side), which exceed express.json's default 100kb limit.
 app.use(express.json({ limit: '10mb' }));
@@ -56,7 +57,7 @@ app.use('/api/feedback/attachments', feedbackAttachments);
 app.use('/api/feedback', feedback);
 app.use('/api/v1', apiV1);
 app.use('/api/flags', flags);
-app.use('/api/admin', admin);
+app.use('/api/usage', usage);
 
 app.get('/api', (req, res) => {
     res.send("running");

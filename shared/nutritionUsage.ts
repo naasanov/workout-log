@@ -1,6 +1,6 @@
-// Owner-only AI usage report contract: aggregate stats from services/nutrition/usage.ts
-// plus OpenAI's actual billed cost from services/nutrition/openaiCosts.ts, assembled by
-// routes/admin.ts into the GET /admin/usage response body. Plain TypeScript types only
+// AI usage report contract: aggregate stats from services/nutrition/usage.ts plus
+// OpenAI's actual billed cost from services/nutrition/openaiCosts.ts, assembled by
+// routes/usage.ts into the GET /api/usage response body. Plain TypeScript types only
 // (no zod, no runtime code), since the report is server-computed and never client-sent.
 
 export interface UsagePeriodStats {
@@ -65,7 +65,7 @@ export interface BilledCostDaily {
 
 /**
  * Billed cost apportioned across users and days, from apportionBilledCost in
- * services/nutrition/usage.ts. Null on OwnerUsageReport when `actualCost` isn't
+ * services/nutrition/usage.ts. Null on UsageReport when `actualCost` isn't
  * 'ok' (no OPENAI_ADMIN_KEY, or the Costs API call failed), in which case the
  * dashboard falls back to each row's own `costUsd` estimate instead.
  */
@@ -85,15 +85,19 @@ export interface BilledCostReport {
   byUser: BilledCostByUser[];
 }
 
-export interface OwnerUsageReport {
+export interface UsageReport {
   from: string;
   to: string;
+  /** True when the caller is the owner. A non-owner's report covers only their own usage,
+   *  with `actualCost` and `billedCost` null since both reveal other users' spend. */
+  isOwner: boolean;
   totals: UsagePeriodStats;
   daily: DailyUsageStats[];
   /** Per-user totals for the same [from, to] window, always unfiltered by `userUuid`
-   *  so the dashboard's user filter has every user in range to choose from. */
+   *  so the dashboard's user filter has every user in range to choose from. A non-owner
+   *  sees only their own row. */
   byUser: UserUsageBreakdown[];
-  /** Null when the server has no OPENAI_ADMIN_KEY configured. */
+  /** Null when the server has no OPENAI_ADMIN_KEY configured, or for a non-owner. */
   actualCost: ActualCostReport | null;
   /** Billed cost apportioned per user/day; see BilledCostReport. */
   billedCost: BilledCostReport | null;

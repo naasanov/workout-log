@@ -205,8 +205,8 @@ export async function createEntry(
     const [result] = await conn.query<ResultSetHeader>(
       `INSERT INTO food_entries
          (user_uuid, date, meal, name, source, calories, protein_g, carbs_g, fat_g,
-          fiber_g, sugar_g, sodium_mg, barcode, raw_llm_json, from_custom_food_id)
-       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          fiber_g, sugar_g, sodium_mg, barcode, from_custom_food_id)
+       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userUuid,
         input.localDate,

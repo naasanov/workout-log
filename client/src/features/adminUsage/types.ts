@@ -11,5 +11,5 @@ export type {
   BilledCostByUser,
   BilledCostDaily,
   BilledCostReport,
-  OwnerUsageReport,
+  UsageReport,
 } from '../../../../shared/nutritionUsage';

@@ -80,7 +80,7 @@ function AdminUsageDashboard() {
   const actualCost = report?.actualCost ?? null;
   const hasActualCost = actualCost?.status === 'ok';
 
-  // billedCost is non-null exactly when actualCost.status === 'ok' (routes/admin.ts only
+  // billedCost is non-null exactly when actualCost.status === 'ok' (routes/usage.ts only
   // apportions once the Costs API has returned data), so it's the single flag for whether
   // billed figures replace estimates in the tiles/table/chart below.
   const billedCost = report?.billedCost ?? null;

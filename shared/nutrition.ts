@@ -101,7 +101,6 @@ export const entryInputSchema = z.object({
   name: z.string().min(1).max(255),
   source: z.enum(ENTRY_SOURCES),
   barcode: z.string().max(32).nullable().optional(),
-  raw_llm_json: z.unknown().nullable().optional(),
   // Provenance: set when this entry was logged from a custom food/meal so that
   // recentCustomFoods (which INNER JOINs on this column) can populate.
   from_custom_food_id: z.number().int().positive().nullable().optional(),
@@ -410,19 +409,6 @@ export const customFoodRowSchema = z.object({
   updated_at: z.string(),
 });
 export type CustomFoodRow = z.infer<typeof customFoodRowSchema>;
-
-// ---- Proposal resolutions (#186) ----
-// Server-side record of accept/deny state for propose_entry / propose_custom_food
-// cards, so a refetched transcript doesn't re-render an already-resolved proposal
-// as actionable. Keyed by toolCallId (see NutritionChat.tsx's ProposalResolutions).
-export const proposalResolutionInputSchema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  toolCallId: z.string().min(1).max(64),
-  kind: z.enum(['entry', 'custom_food']),
-  status: z.enum(['confirmed', 'denied']),
-  displayName: z.string().max(255).nullable().optional(),
-});
-export type ProposalResolutionInput = z.infer<typeof proposalResolutionInputSchema>;
 
 // ---- DB row / response shapes returned to the client ----
 export interface IngredientRow extends IngredientInput {

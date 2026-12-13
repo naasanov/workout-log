@@ -193,6 +193,7 @@ async function startTestServer(mountPath, router) {
   const app = express();
   app.use(express.json());
   app.use(mountPath, router);
+  app.use(requireTs('middleware/errorHandler.ts').errorHandler);
 
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));

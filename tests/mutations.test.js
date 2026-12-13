@@ -289,7 +289,7 @@ test('mutation proposal tools', async (t) => {
       { id: 503 },
     ];
     await conversations.saveResolution(
-      user.uuid, conversationId, 'call_batch_1', 'batch', 'confirmed', 'Push Day: Bench Press', null, result,
+      user.uuid, conversationId, 'call_batch_1', 'batch', 'confirmed', 'Push Day: Bench Press', result,
     );
 
     const rows = await conversations.getResolutions(conversationId);

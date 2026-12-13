@@ -1,0 +1,111 @@
+// Daily maintenance for Heroku Scheduler: `pnpm run maintenance` (see docs/maintenance.md).
+// Each job is an exported function taking a mysql2 pool and an optional `now` ('YYYY-MM-DD HH:MM:SS'
+// or Date, default the database's NOW()). Jobs run in sequence; one that throws is logged and the
+// rest still run, and the process exits non-zero if any failed.
+'use strict';
+
+const { connect, runChatRetention, toMysqlDatetime } = require('./redactOldChatImages');
+
+// Archived chats get expires_at = archived_at + this many days (ARCHIVE_EXPIRY_DAYS in
+// services/conversations/store.ts); a row with no expires_at falls back to the same window.
+const ARCHIVE_EXPIRY_DAYS = 30;
+
+function cutoffParam(now) {
+  if (now === undefined || now === null) return null;
+  return now instanceof Date ? toMysqlDatetime(now) : now;
+}
+
+/**
+ * Deletes conversations whose archive expiry has passed, with their chat_messages and
+ * proposal_resolutions (neither table has a foreign key to conversations). Active chats
+ * (archived_at NULL) are never touched.
+ */
+async function deleteExpiredArchivedChats(pool, now) {
+  const cutoff = cutoffParam(now);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      `SELECT id FROM conversations
+       WHERE archived_at IS NOT NULL
+         AND COALESCE(expires_at, DATE_ADD(archived_at, INTERVAL ? DAY)) < COALESCE(?, NOW())`,
+      [ARCHIVE_EXPIRY_DAYS, cutoff],
+    );
+    const ids = rows.map((r) => r.id);
+    let messages = 0;
+    let resolutions = 0;
+    if (ids.length > 0) {
+      [{ affectedRows: messages }] = await conn.query('DELETE FROM chat_messages WHERE conversation_id IN (?)', [ids]);
+      [{ affectedRows: resolutions }] = await conn.query('DELETE FROM proposal_resolutions WHERE conversation_id IN (?)', [ids]);
+      await conn.query('DELETE FROM conversations WHERE id IN (?)', [ids]);
+    }
+    await conn.commit();
+    console.log(`[maintenance] archived chats: deleted ${ids.length} conversations, ${messages} messages, ${resolutions} resolutions`);
+    return { conversations: ids.length, messages, resolutions };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+/**
+ * Deletes refresh tokens past their expires_at (routes/auth.ts rejects them already; a used
+ * token slides its expiry forward, so this only removes abandoned ones). Feedback attachment
+ * public tokens have no expiry and are kept. Task 2.1 adds its revocable-session purge here.
+ */
+async function purgeExpiredTokens(pool, now) {
+  const [result] = await pool.query('DELETE FROM tokens WHERE expires_at < COALESCE(?, NOW())', [cutoffParam(now)]);
+  console.log(`[maintenance] tokens: deleted ${result.affectedRows} expired refresh tokens`);
+  return { refreshTokens: result.affectedRows };
+}
+
+/** Redacts old chat images and tool payloads, then reclaims space (see redactOldChatImages.js). */
+async function redactChatImages(pool, now) {
+  const result = await runChatRetention(pool, now instanceof Date ? now : new Date());
+  return { images: result.images, toolPayloads: result.toolPayloads };
+}
+
+const JOBS = [
+  ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
+  ['purgeExpiredTokens', purgeExpiredTokens],
+  ['redactChatImages', redactChatImages],
+];
+
+/** Runs every job in order and returns one { name, ok, result | error } entry per job. */
+async function runAll(pool, now) {
+  const outcomes = [];
+  for (const [name, job] of JOBS) {
+    try {
+      outcomes.push({ name, ok: true, result: await job(pool, now) });
+    } catch (error) {
+      console.error(`[maintenance] ${name} failed:`, error);
+      outcomes.push({ name, ok: false, error });
+    }
+  }
+  return outcomes;
+}
+
+async function main() {
+  const pool = await connect();
+  try {
+    const outcomes = await runAll(pool);
+    const failed = outcomes.filter((o) => !o.ok).map((o) => o.name);
+    if (failed.length > 0) {
+      console.error(`[maintenance] failed jobs: ${failed.join(', ')}`);
+      process.exitCode = 1;
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[maintenance] fatal:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, redactChatImages, runAll, JOBS };

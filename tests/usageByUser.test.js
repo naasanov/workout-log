@@ -1,12 +1,12 @@
-// Tests for the per-user breakdown and user filter added to routes/admin.ts's
+// Tests for the per-user breakdown and user filter added to routes/usage.ts's
 // GET /usage (#352). Exercises real HTTP requests through the actual router
-// against a real MySQL schema, mirroring tests/adminUsage.test.js.
+// against a real MySQL schema, mirroring tests/usageRoute.test.js.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
 // reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
-// Run with: DB_NAME=workout_log_test_usage pnpm run test:file tests/adminUsageByUser.test.js
+// Run with: DB_NAME=workout_log_test_usage pnpm run test:file tests/usageByUser.test.js
 'use strict';
 
 const test = require('node:test');
@@ -15,7 +15,7 @@ const { parseISO } = require('date-fns');
 const db = require('../scripts/testDb');
 
 async function get(baseUrl, user, path) {
-  const res = await fetch(`${baseUrl}/api/admin${path}`, {
+  const res = await fetch(`${baseUrl}/api${path}`, {
     headers: user ? user.authHeader() : {},
   });
   const text = await res.text();
@@ -24,7 +24,7 @@ async function get(baseUrl, user, path) {
 
 // Inserts one ai_usage row directly, bypassing services/nutrition/usage.ts's
 // recordUsage so a test controls created_at exactly, the same helper as
-// tests/adminUsage.test.js.
+// tests/usageRoute.test.js.
 async function seedUsage(pool, uuid, overrides = {}) {
   const {
     model = 'gpt-5.5',
@@ -56,7 +56,7 @@ async function seedUsage(pool, uuid, overrides = {}) {
   }
 }
 
-test('admin usage by-user breakdown and filter', async (t) => {
+test('usage by-user breakdown and filter', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
     t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
@@ -64,9 +64,9 @@ test('admin usage by-user breakdown and filter', async (t) => {
   }
 
   await db.setupTestDb();
-  const admin = db.requireTs('routes/admin.ts').default;
+  const usage = db.requireTs('routes/usage.ts').default;
   const pool = db.getPool();
-  const { server, baseUrl } = await db.startTestServer('/api/admin', admin);
+  const { server, baseUrl } = await db.startTestServer('/api/usage', usage);
 
   const originalOwnerEmail = process.env.OWNER_EMAIL;
 
@@ -139,14 +139,17 @@ test('admin usage by-user breakdown and filter', async (t) => {
     assert.match(body.message, /userUuid/);
   });
 
-  await t.test('GET /usage still 404s a non-owner even when they pass userUuid', async () => {
+  await t.test('GET /usage keeps a non-owner on their own rows when they pass userUuid', async () => {
     const owner = await db.createTestUser();
     const other = await db.createTestUser();
     process.env.OWNER_EMAIL = owner.email;
+    await seedUsage(pool, owner.uuid, { createdAt: '2026-08-15T10:00:00' });
+    await seedUsage(pool, other.uuid, { createdAt: '2026-08-15T11:00:00' });
 
-    const { status, body } = await get(baseUrl, other, `/usage?userUuid=${other.uuid}`);
-    assert.equal(status, 404);
-    assert.equal(body.message, 'Not found');
+    const { status, body } = await get(baseUrl, other, `/usage?from=2026-08-15&to=2026-08-15&userUuid=${other.uuid}`);
+    assert.equal(status, 200);
+    assert.equal(body.data.totals.turns, 1);
+    assert.deepEqual(body.data.byUser.map((r) => r.userUuid), [other.uuid]);
   });
 
   await t.test('GET /usage byUser surfaces a user with no matching users row (e.g. a deleted account)', async () => {

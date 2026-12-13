@@ -192,7 +192,7 @@ echo "VITE_API_URL=http://localhost:5055/api" > client/.env.local
   for routing around an overlay that's a known false positive (e.g. a
   swipe-affordance that periodically animates over a row).
 - **To simulate a *silently* dead stream** (not a loud disconnect), intercept
-  the request and never settle it: `page.route('**/nutrition/chat', async
+  the request and never settle it: `page.route('**/api/chat', async
   () => {})`. The fetch stays open, nothing rejects. DevTools
   offline/throttling does NOT reproduce this: that's a fetch rejection,
   an already-handled path.

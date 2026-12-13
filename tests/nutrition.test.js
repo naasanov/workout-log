@@ -1,11 +1,8 @@
-// Characterization tests for routes/nutrition.ts and services/nutrition/store.ts,
-// pinning CURRENT behavior so the upcoming services/agent/ restructure and the
-// chat-transcript re-keying (user, date) -> conversation can be verified against
-// these as a baseline. Exercises real HTTP requests through the actual router
-// against a real MySQL schema (workout_log_test) rather than mocking pool.query.
+// Characterization tests for routes/nutrition.ts and services/nutrition/store.ts.
+// Exercises real HTTP requests through the actual router against a real MySQL
+// schema (workout_log_test) rather than mocking pool.query.
 //
 // Out of scope (needs network + API keys, explicitly excluded by the task):
-//   - POST /chat (live OpenAI call)
 //   - GET /foods/search (USDA / OpenFoodFacts)
 //   - GET /barcode/:code (OpenFoodFacts)
 //   - GET /portions (USDA / OpenFoodFacts)
@@ -101,7 +98,6 @@ test('nutrition routes + store', async (t) => {
   await db.setupTestDb();
   const nutrition = db.requireTs('routes/nutrition.ts').default;
   const store = db.requireTs('services/nutrition/store.ts');
-  const transcripts = db.requireTs('services/nutrition/transcripts.ts');
   const { server, baseUrl } = await db.startTestServer('/api/nutrition', nutrition);
   const pool = db.getPool();
 
@@ -252,7 +248,7 @@ test('nutrition routes + store', async (t) => {
     const user = await createUser();
     const { status, body } = await get(baseUrl, user, '/entries/abc');
     assert.equal(status, 400);
-    assert.equal(body.message, 'Request parameter id must be a positive integer');
+    assert.ok(body.fieldErrors.id);
   });
 
   await t.test('PATCH /entries/:id replaces fields and ingredients, recomputing totals', async () => {
@@ -325,7 +321,7 @@ test('nutrition routes + store', async (t) => {
     const user = await createUser();
     const { status, body } = await get(baseUrl, user, '/day/not-a-date');
     assert.equal(status, 400);
-    assert.equal(body.message, 'date must be in YYYY-MM-DD format');
+    assert.ok(body.fieldErrors.date);
   });
 
   await t.test('GET /day/:date returns zeroed totals and no entries for a day with none', async () => {
@@ -481,7 +477,7 @@ test('nutrition routes + store', async (t) => {
     const user = await createUser();
     const { status, body } = await get(baseUrl, user, '/custom-foods?status=archived');
     assert.equal(status, 400);
-    assert.equal(body.message, 'status must be "draft" or "saved"');
+    assert.ok(body.fieldErrors.status);
   });
 
   await t.test('GET /custom-foods lists only the authenticated user\'s items, filterable by status', async () => {
@@ -635,155 +631,6 @@ test('nutrition routes + store', async (t) => {
 
     const entries = await store.recentEntries(userA.uuid, 30);
     assert.deepEqual(entries.map((e) => e.name), ['Newer', 'Older']);
-  });
-
-  // ---- Transcripts ----
-
-  await t.test('appendMessage + getTranscript preserve insertion order and round-trip parts JSON exactly', async () => {
-    const user = await createUser();
-    const date = '2024-02-02';
-    const partsA = [{ type: 'text', text: 'Hello' }];
-    const partsB = [{ type: 'tool-call', toolCallId: 'call_1', args: { nested: { a: [1, 2, 3] }, flag: true } }];
-    const partsC = [{ type: 'text', text: 'Goodbye' }];
-
-    await transcripts.appendMessage(user.uuid, date, 'msg-1', 'user', partsA);
-    await transcripts.appendMessage(user.uuid, date, 'msg-2', 'assistant', partsB);
-    await transcripts.appendMessage(user.uuid, date, 'msg-3', 'user', partsC);
-
-    const rows = await transcripts.getTranscript(user.uuid, date);
-    assert.equal(rows.length, 3);
-    assert.deepEqual(rows.map((r) => r.message_id), ['msg-1', 'msg-2', 'msg-3']);
-    assert.deepEqual(rows.map((r) => r.role), ['user', 'assistant', 'user']);
-    assert.deepEqual(rows[1].parts, partsB);
-    assert.equal(rows.every((r) => r.interrupted === false), true);
-  });
-
-  await t.test('markInterrupted flags only the targeted row', async () => {
-    const user = await createUser();
-    const date = '2024-02-03';
-    const id1 = await transcripts.appendMessage(user.uuid, date, 'm1', 'user', [{ type: 'text', text: 'a' }]);
-    const id2 = await transcripts.appendMessage(user.uuid, date, 'm2', 'assistant', [{ type: 'text', text: 'b' }]);
-    await transcripts.markInterrupted(id2);
-
-    const rows = await transcripts.getTranscript(user.uuid, date);
-    const row1 = rows.find((r) => r.id === id1);
-    const row2 = rows.find((r) => r.id === id2);
-    assert.equal(row1.interrupted, false);
-    assert.equal(row2.interrupted, true);
-  });
-
-  await t.test('getTranscript / clearTranscript are isolated per user and per date', async () => {
-    const userA = await createUser();
-    const userB = await createUser();
-    const date1 = '2024-02-04';
-    const date2 = '2024-02-05';
-
-    await transcripts.appendMessage(userA.uuid, date1, 'a1', 'user', [{ type: 'text', text: 'A/date1' }]);
-    await transcripts.appendMessage(userA.uuid, date2, 'a2', 'user', [{ type: 'text', text: 'A/date2' }]);
-    await transcripts.appendMessage(userB.uuid, date1, 'b1', 'user', [{ type: 'text', text: 'B/date1' }]);
-
-    assert.equal((await transcripts.getTranscript(userA.uuid, date1)).length, 1);
-    assert.equal((await transcripts.getTranscript(userB.uuid, date1)).length, 1);
-
-    const deletedCount = await transcripts.clearTranscript(userA.uuid, date1);
-    assert.equal(deletedCount, 1);
-    assert.equal((await transcripts.getTranscript(userA.uuid, date1)).length, 0);
-    // Unaffected: same user different date, and different user same date.
-    assert.equal((await transcripts.getTranscript(userA.uuid, date2)).length, 1);
-    assert.equal((await transcripts.getTranscript(userB.uuid, date1)).length, 1);
-  });
-
-  await t.test('GET /chat/transcript route matches the store, and rejects a malformed date', async () => {
-    const user = await createUser();
-    const date = '2024-02-06';
-    await transcripts.appendMessage(user.uuid, date, 'r1', 'user', [{ type: 'text', text: 'hi' }]);
-
-    const { status, body } = await get(baseUrl, user, `/chat/transcript?date=${date}`);
-    assert.equal(status, 200);
-    assert.equal(body.data.length, 1);
-    assert.equal(body.data[0].message_id, 'r1');
-
-    const { status: badStatus, body: badBody } = await get(baseUrl, user, '/chat/transcript?date=nope');
-    assert.equal(badStatus, 400);
-    assert.equal(badBody.message, 'date query param must be in YYYY-MM-DD format');
-  });
-
-  await t.test('DELETE /chat/transcript clears both the transcript AND that day\'s proposal resolutions (#186)', async () => {
-    const user = await createUser();
-    const date = '2024-02-07';
-    await transcripts.appendMessage(user.uuid, date, 'm1', 'user', [{ type: 'text', text: 'hi' }]);
-    await post(baseUrl, user, '/chat/resolutions', {
-      date, toolCallId: 'call_1', kind: 'entry', status: 'confirmed', displayName: 'Logged: Banana',
-    });
-
-    const res = await fetch(`${baseUrl}/api/nutrition/chat/transcript?date=${date}`, {
-      method: 'DELETE',
-      headers: user.authHeader(),
-    });
-    assert.equal(res.status, 204);
-
-    const { body: transcriptAfter } = await get(baseUrl, user, `/chat/transcript?date=${date}`);
-    assert.deepEqual(transcriptAfter.data, []);
-    const { body: resolutionsAfter } = await get(baseUrl, user, `/chat/resolutions?date=${date}`);
-    assert.deepEqual(resolutionsAfter.data, []);
-  });
-
-  // ---- Proposal resolutions ----
-
-  await t.test('POST + GET /chat/resolutions round-trip a saved resolution', async () => {
-    const user = await createUser();
-    const date = '2024-03-01';
-    const { status } = await post(baseUrl, user, '/chat/resolutions', {
-      date, toolCallId: 'call_abc', kind: 'entry', status: 'confirmed', displayName: 'Logged: Apple',
-    });
-    assert.equal(status, 204);
-
-    const { body } = await get(baseUrl, user, `/chat/resolutions?date=${date}`);
-    assert.equal(body.data.length, 1);
-    assert.deepEqual(body.data[0], {
-      tool_call_id: 'call_abc', kind: 'entry', status: 'confirmed', display_name: 'Logged: Apple',
-    });
-  });
-
-  await t.test('POST /chat/resolutions upserts on (user, date, toolCallId) -- a re-post overwrites, not duplicates', async () => {
-    const user = await createUser();
-    const date = '2024-03-02';
-    await post(baseUrl, user, '/chat/resolutions', {
-      date, toolCallId: 'call_xyz', kind: 'entry', status: 'confirmed', displayName: 'Logged: Toast',
-    });
-    await post(baseUrl, user, '/chat/resolutions', {
-      date, toolCallId: 'call_xyz', kind: 'entry', status: 'denied', displayName: null,
-    });
-
-    const { body } = await get(baseUrl, user, `/chat/resolutions?date=${date}`);
-    assert.equal(body.data.length, 1);
-    assert.equal(body.data[0].status, 'denied');
-    assert.equal(body.data[0].display_name, null);
-  });
-
-  await t.test('proposal resolutions are isolated per user', async () => {
-    const userA = await createUser();
-    const userB = await createUser();
-    const date = '2024-03-03';
-    await post(baseUrl, userA, '/chat/resolutions', {
-      date, toolCallId: 'call_shared_id', kind: 'entry', status: 'confirmed', displayName: 'A',
-    });
-    await post(baseUrl, userB, '/chat/resolutions', {
-      date, toolCallId: 'call_shared_id', kind: 'entry', status: 'denied', displayName: 'B',
-    });
-
-    const { body: bodyA } = await get(baseUrl, userA, `/chat/resolutions?date=${date}`);
-    const { body: bodyB } = await get(baseUrl, userB, `/chat/resolutions?date=${date}`);
-    assert.equal(bodyA.data[0].status, 'confirmed');
-    assert.equal(bodyB.data[0].status, 'denied');
-  });
-
-  await t.test('POST /chat/resolutions rejects a malformed date in the body', async () => {
-    const user = await createUser();
-    const { status } = await post(baseUrl, user, '/chat/resolutions', {
-      date: 'not-a-date', toolCallId: 'call_1', kind: 'entry', status: 'confirmed',
-    });
-    assert.equal(status, 400);
   });
 
   await t.test('searchFoodHistory matches every token against entry name OR ingredient names, scoped to the user', async () => {

@@ -60,9 +60,6 @@ export interface ProposalResolutionRow {
   kind: string;
   status: 'confirmed' | 'denied';
   display_name: string | null;
-  // Optional (rather than required-but-nullable) so the legacy date-keyed
-  // reader in services/nutrition/transcripts.ts -- which never selects this
-  // column -- keeps satisfying this type without itself being touched here.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   result?: any;
 }
@@ -247,11 +244,8 @@ export async function deleteConversation(userUuid: string, conversationId: numbe
 }
 
 /**
- * Append a message to a conversation. `date` is accepted only for the
- * legacy per-day callers in services/nutrition/transcripts.ts -- a
- * conversation created directly (not resolved from a date) has none, and
- * the row's date column is left NULL. Returns the inserted row id, or null
- * on failure.
+ * Append a message to a conversation. The row's legacy date column is left NULL.
+ * Returns the inserted row id, or null on failure.
  */
 export async function appendMessage(
   userUuid: string,
@@ -259,14 +253,13 @@ export async function appendMessage(
   messageId: string,
   role: 'user' | 'assistant' | 'system',
   parts: Part[],
-  date: string | null = null,
 ): Promise<number | null> {
   try {
     const safeParts = dropWorthlessToolParts(JSON.parse(JSON.stringify(parts)));
     const [result] = await pool.query<ResultSetHeader>(
-      `INSERT INTO chat_messages (user_uuid, date, conversation_id, message_id, role, parts)
-       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?)`,
-      [userUuid, date, conversationId, messageId, role, JSON.stringify(safeParts)],
+      `INSERT INTO chat_messages (user_uuid, conversation_id, message_id, role, parts)
+       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?)`,
+      [userUuid, conversationId, messageId, role, JSON.stringify(safeParts)],
     );
 
     // Bump recency on every message, and set the title once from the
@@ -339,11 +332,8 @@ export async function getResolutions(conversationId: number): Promise<ProposalRe
 }
 
 /**
- * Record (or overwrite) a proposal's resolution for a conversation. `date`
- * mirrors appendMessage's -- only the legacy per-day callers supply one.
- * The upsert key stays (user_uuid, date, tool_call_id) for legacy rows;
- * a dateless conversation instead relies on conversation_id + tool_call_id
- * being unique in practice (one proposal card per toolCallId per chat).
+ * Record (or overwrite) a proposal's resolution for a conversation, upserting on
+ * (conversation_id, tool_call_id): one proposal card per toolCallId per chat.
  *
  * `result` is an arbitrary JSON-serializable value describing what the
  * confirmed write actually did (e.g. `{ id: 42 }`, or an array of those for
@@ -357,23 +347,11 @@ export async function saveResolution(
   kind: string,
   status: 'confirmed' | 'denied',
   displayName: string | null,
-  date: string | null = null,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   result: any = null,
 ): Promise<void> {
   const resultJson = result === null || result === undefined ? null : JSON.stringify(result);
   try {
-    if (date !== null) {
-      await pool.query(
-        `INSERT INTO proposal_resolutions (user_uuid, date, conversation_id, tool_call_id, kind, status, display_name, result)
-         VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, CAST(? AS JSON))
-         ON DUPLICATE KEY UPDATE kind = VALUES(kind), status = VALUES(status), display_name = VALUES(display_name), result = VALUES(result), conversation_id = VALUES(conversation_id)`,
-        [userUuid, date, conversationId, toolCallId, kind, status, displayName, resultJson],
-      );
-      return;
-    }
-    // Dateless (conversation-first) path: no legacy unique key applies, so
-    // upsert by hand against (conversation_id, tool_call_id) instead.
     const [existing] = await pool.query<RowDataPacket[]>(
       `SELECT id FROM proposal_resolutions WHERE conversation_id = ? AND tool_call_id = ?`,
       [conversationId, toolCallId],
@@ -402,25 +380,4 @@ export async function clearResolutions(conversationId: number): Promise<void> {
   } catch (err) {
     console.error('[conversations] clearResolutions failed:', err);
   }
-}
-
-/**
- * Bridge for legacy per-day callers (services/nutrition/transcripts.ts):
- * find the conversation already used for a user's exact (user_uuid, date),
- * or start a new one if this is the first message ever sent on that date.
- * Starting a new conversation here archives whatever was previously active
- * for the user -- exactly the "new day, new chat" rhythm the product wants,
- * so no separate code path is needed for it.
- */
-export async function getOrCreateConversationForDate(userUuid: string, date: string): Promise<number> {
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT conversation_id FROM chat_messages
-     WHERE user_uuid = UUID_TO_BIN(?) AND date = ? AND conversation_id IS NOT NULL
-     LIMIT 1`,
-    [userUuid, date],
-  );
-  if (rows.length > 0 && rows[0].conversation_id !== null) {
-    return rows[0].conversation_id as number;
-  }
-  return createConversation(userUuid);
 }

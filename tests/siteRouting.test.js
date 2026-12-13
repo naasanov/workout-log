@@ -28,11 +28,13 @@ function buildFixtureDir() {
 
 async function startSiteApp() {
   const express = require('express');
-  const { redirectWwwToApex, mountSiteRouting } = db.requireTs('middleware/siteRouting.ts');
+  const { redirectWwwToApex, redirectHerokuappToCanonical, mountSiteRouting } = db.requireTs('middleware/siteRouting.ts');
   const buildDir = buildFixtureDir();
 
   const app = express();
   app.use(redirectWwwToApex);
+  app.use(redirectHerokuappToCanonical);
+  app.post('/echo', (req, res) => res.send('posted'));
   app.use(express.static(buildDir));
   mountSiteRouting(app, buildDir);
 
@@ -45,10 +47,10 @@ async function startSiteApp() {
 // Raw http.request instead of fetch: fetch silently drops a caller-supplied
 // Host header (it's a forbidden header per the Fetch spec), which is exactly
 // the header this redirect is keyed on.
-function requestWithHost(port, hostHeader, urlPath) {
+function requestWithHost(port, hostHeader, urlPath, method = 'GET') {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, path: urlPath, headers: { Host: hostHeader } },
+      { host: '127.0.0.1', port, path: urlPath, method, headers: { Host: hostHeader } },
       (res) => {
         let body = '';
         res.on('data', (chunk) => { body += chunk; });
@@ -77,6 +79,31 @@ test('site routing (www redirect, SPA routes, crawl files, real 404s)', async (t
     for (const host of ['peakhq.me', 'localhost', 'peak-pr-tracker.herokuapp.com']) {
       const res = await requestWithHost(port, host, '/');
       assert.notEqual(res.status, 301, `expected no redirect for Host: ${host}`);
+    }
+  });
+
+  await t.test('CANONICAL_HOST unset: herokuapp hosts are served, not redirected', async () => {
+    delete process.env.CANONICAL_HOST;
+    const res = await requestWithHost(port, 'peak-pr-tracker-staging.herokuapp.com', '/sign-in');
+    assert.equal(res.status, 200);
+  });
+
+  await t.test('CANONICAL_HOST set: herokuapp hosts get a 308 keeping path and query', async (st) => {
+    process.env.CANONICAL_HOST = 'peakhq.me';
+    st.after(() => { delete process.env.CANONICAL_HOST; });
+    const res = await requestWithHost(port, 'peak-pr-tracker.herokuapp.com', '/api/x?a=1&b=2');
+    assert.equal(res.status, 308);
+    assert.equal(res.headers.location, 'https://peakhq.me/api/x?a=1&b=2');
+    const post = await requestWithHost(port, 'peak-pr-tracker.herokuapp.com', '/echo', 'POST');
+    assert.equal(post.status, 308);
+  });
+
+  await t.test('CANONICAL_HOST set: the canonical host and localhost still pass through', async (st) => {
+    process.env.CANONICAL_HOST = 'peakhq.me';
+    st.after(() => { delete process.env.CANONICAL_HOST; });
+    for (const host of ['peakhq.me', 'localhost', 'notherokuapp.com']) {
+      const res = await requestWithHost(port, host, '/sign-in');
+      assert.equal(res.status, 200, `expected no redirect for Host: ${host}`);
     }
   });
 

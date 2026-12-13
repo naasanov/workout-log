@@ -1,14 +1,8 @@
-// Tests for services/conversations/store.ts -- the conversation-first data
-// layer behind the (former) date-keyed nutrition chat transcript, plus the
-// migrations/023_conversations.sql backfill that repoints pre-existing
-// chat_messages / proposal_resolutions rows at it.
-//
-// services/nutrition/transcripts.ts (the legacy (user, date)-keyed bridge
-// built on top of this store) is exercised by tests/nutrition.test.js, which
-// must keep passing unmodified -- that is the proof the re-keying preserved
-// the existing contract. This file covers the new, conversation-first API
-// directly: CRUD, the one-active-conversation invariant, message/resolution
-// round-tripping, the dropped-tool-part write-time filter, and the backfill.
+// Tests for services/conversations/store.ts -- the conversation-first chat data
+// layer, plus the migrations/023_conversations.sql backfill that repoints
+// pre-existing chat_messages / proposal_resolutions rows at it. Covers CRUD,
+// the one-active-conversation invariant, message/resolution round-tripping,
+// the dropped-tool-part write-time filter, and the backfill.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
 // reachable, every test here is skipped (not failed).
@@ -329,7 +323,7 @@ test('conversations store', async (t) => {
 
     await store.saveResolution(
       user.uuid, id, 'call_batch_1', 'batch', 'confirmed', 'Push Day: Bench Press',
-      null, [{ ref: 'sec1', id: 10 }, { ref: 'ex1', id: 22 }],
+      [{ ref: 'sec1', id: 10 }, { ref: 'ex1', id: 22 }],
     );
 
     const rows = await store.getResolutions(id);

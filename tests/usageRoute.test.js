@@ -1,12 +1,12 @@
-// Tests for routes/admin.ts's GET /usage -- the owner-only aggregate AI
-// usage dashboard endpoint (#325). Exercises real HTTP requests through the
+// Tests for routes/usage.ts's GET /usage: owner report across all users, and the
+// own-usage-only report for everyone else (#325). Exercises real HTTP requests through the
 // actual router against a real MySQL schema, mirroring tests/chatRoutes.test.js.
 //
 // Requires a reachable database (see scripts/testDb.js). If none is
 // reachable, every test here is skipped (not failed) so `pnpm test` still
 // passes for someone who hasn't started Docker.
 //
-// Run with: DB_NAME=workout_log_test_admin pnpm test
+// Run with: DB_NAME=workout_log_test_usage pnpm run test:file tests/usageRoute.test.js
 'use strict';
 
 const test = require('node:test');
@@ -15,7 +15,7 @@ const { parseISO } = require('date-fns');
 const db = require('../scripts/testDb');
 
 async function get(baseUrl, user, path) {
-  const res = await fetch(`${baseUrl}/api/admin${path}`, {
+  const res = await fetch(`${baseUrl}/api${path}`, {
     headers: user ? user.authHeader() : {},
   });
   const text = await res.text();
@@ -56,7 +56,7 @@ async function seedUsage(pool, uuid, overrides = {}) {
   }
 }
 
-test('admin usage routes', async (t) => {
+test('usage route', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
     t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
@@ -64,9 +64,9 @@ test('admin usage routes', async (t) => {
   }
 
   await db.setupTestDb();
-  const admin = db.requireTs('routes/admin.ts').default;
+  const usage = db.requireTs('routes/usage.ts').default;
   const pool = db.getPool();
-  const { server, baseUrl } = await db.startTestServer('/api/admin', admin);
+  const { server, baseUrl } = await db.startTestServer('/api/usage', usage);
 
   const originalOwnerEmail = process.env.OWNER_EMAIL;
 
@@ -88,21 +88,65 @@ test('admin usage routes', async (t) => {
     assert.equal(body.message, 'Unauthorized: access token required');
   });
 
-  await t.test('GET /usage 404s when OWNER_EMAIL is unset, even for a real user', async () => {
+  await t.test('GET /usage with OWNER_EMAIL unset treats everyone as a non-owner', async () => {
     const user = await db.createTestUser();
     const { status, body } = await get(baseUrl, user, '/usage');
-    assert.equal(status, 404);
-    assert.equal(body.message, 'Not found');
+    assert.equal(status, 200);
+    assert.equal(body.data.isOwner, false);
   });
 
-  await t.test('GET /usage 404s for an authenticated user who is not the owner', async () => {
+  await t.test('GET /usage flags the owner with isOwner and a non-owner without', async () => {
     const owner = await db.createTestUser();
     const other = await db.createTestUser();
     process.env.OWNER_EMAIL = owner.email;
 
-    const { status, body } = await get(baseUrl, other, '/usage');
-    assert.equal(status, 404);
-    assert.equal(body.message, 'Not found');
+    assert.equal((await get(baseUrl, owner, '/usage')).body.data.isOwner, true);
+    assert.equal((await get(baseUrl, other, '/usage')).body.data.isOwner, false);
+  });
+
+  await t.test('GET /usage for a non-owner covers only their own usage and hides org-wide cost', async () => {
+    const owner = await db.createTestUser();
+    const other = await db.createTestUser();
+    process.env.OWNER_EMAIL = owner.email;
+    process.env.OPENAI_ADMIN_KEY = 'test-admin-key';
+
+    await seedUsage(pool, owner.uuid, { costUsd: 0.05, createdAt: '2026-08-15T10:00:00' });
+    await seedUsage(pool, other.uuid, { costUsd: 0.01, createdAt: '2026-08-15T11:00:00' });
+    await seedUsage(pool, other.uuid, { costUsd: 0.02, createdAt: '2026-08-16T11:00:00' });
+
+    const { status, body } = await get(baseUrl, other, '/usage?from=2026-08-15&to=2026-08-16');
+    delete process.env.OPENAI_ADMIN_KEY;
+    assert.equal(status, 200);
+    const { totals, daily, byUser, actualCost, billedCost } = body.data;
+    assert.equal(totals.turns, 2);
+    assert.ok(Math.abs(totals.costUsd - 0.03) < 1e-9);
+    assert.equal(daily.length, 2);
+    assert.deepEqual(byUser.map((r) => r.userUuid), [other.uuid]);
+    assert.equal(actualCost, null);
+    assert.equal(billedCost, null);
+    assert.ok(!JSON.stringify(body).includes(owner.uuid));
+    assert.ok(!JSON.stringify(body).includes(owner.email));
+  });
+
+  await t.test('GET /usage for a non-owner another user\'s userUuid is a 404, their own is fine', async () => {
+    const owner = await db.createTestUser();
+    const other = await db.createTestUser();
+    process.env.OWNER_EMAIL = owner.email;
+    await seedUsage(pool, owner.uuid, { createdAt: '2026-08-15T10:00:00' });
+
+    const foreign = await get(baseUrl, other, `/usage?from=2026-08-15&to=2026-08-15&userUuid=${owner.uuid}`);
+    assert.equal(foreign.status, 404);
+    const own = await get(baseUrl, other, `/usage?from=2026-08-15&to=2026-08-15&userUuid=${other.uuid}`);
+    assert.equal(own.status, 200);
+    assert.equal(own.body.data.totals.turns, 0);
+  });
+
+  await t.test('GET /usage rejects malformed from, to and userUuid with a fieldErrors 400', async () => {
+    const user = await db.createTestUser();
+    const { status, body } = await get(baseUrl, user, '/usage?from=yesterday&userUuid=nope');
+    assert.equal(status, 400);
+    assert.ok(body.fieldErrors.from);
+    assert.ok(body.fieldErrors.userUuid);
   });
 
   await t.test('GET /usage returns aggregates for the owner, across all users', async () => {
