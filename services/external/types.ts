@@ -1,0 +1,63 @@
+// One interface per external service. Real implementations wrap the existing
+// clients; fakes return deterministic data (see index.ts for selection).
+import type { LanguageModel, ToolSet } from 'ai';
+import type { FoodSearchResult, FoodPortion } from '../../shared/nutrition';
+import type { ActualCostReport } from '../../shared/nutritionUsage';
+import type { UncMenuDay, UncRecipe } from '../nutrition/unc/scrape';
+
+/** OpenAI via the Vercel AI SDK: the chat model and the provider-hosted web search tool. */
+export interface LlmService {
+  languageModel(modelId: string): LanguageModel;
+  webSearchTool(): ToolSet[string];
+}
+
+/** USDA FoodData Central and Open Food Facts lookups (network leaves only; caching stays in providers.ts). */
+export interface FoodDataService {
+  /** USDA text search with Open Food Facts fallback. */
+  searchUsdaOrOff(query: string): Promise<FoodSearchResult[]>;
+  /** Household portions for a USDA fdcId; [] on any failure. */
+  usdaPortions(fdcId: string): Promise<FoodPortion[]>;
+  /** Open Food Facts barcode lookup; null when not found. */
+  lookupBarcode(code: string): Promise<FoodSearchResult | null>;
+}
+
+/** FatSecret Platform API: one authenticated server.api call returning raw JSON, null on any failure. */
+export interface FatSecretService {
+  isConfigured(): boolean;
+  call(params: Record<string, string>): Promise<any | null>;
+}
+
+/** UNC dining site scrape. */
+export interface UncDiningService {
+  fetchMenuDay(slug: string, date: string): Promise<UncMenuDay>;
+  fetchRecipe(recipeNumber: number): Promise<UncRecipe | null>;
+}
+
+/** OpenAI Organization Costs API. Null means the feature is off. */
+export interface OpenAiCostsService {
+  getActualCostReport(from: string, to: string): Promise<ActualCostReport | null>;
+}
+
+export interface GithubIssueInput {
+  repo: string;
+  title: string;
+  body: string;
+  labels: string[];
+}
+
+export type GithubIssueResult = { ok: true; number: number } | { ok: false; status?: number };
+
+/** GitHub issue creation for feedback submissions. */
+export interface GithubService {
+  isConfigured(): boolean;
+  createIssue(input: GithubIssueInput): Promise<GithubIssueResult>;
+}
+
+export interface Externals {
+  llm: LlmService;
+  food: FoodDataService;
+  fatsecret: FatSecretService;
+  unc: UncDiningService;
+  openaiCosts: OpenAiCostsService;
+  github: GithubService;
+}

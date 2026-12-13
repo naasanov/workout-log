@@ -5,6 +5,7 @@
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import type { Dispatcher } from 'undici';
 import { FoodSearchResult, FoodPortion, Per100g } from '../../shared/nutrition';
+import { external } from '../external';
 
 const TOKEN_URL = 'https://oauth.fatsecret.com/connect/token';
 const API_URL = 'https://platform.fatsecret.com/rest/server.api';
@@ -256,6 +257,10 @@ export function applyDetail(result: FoodSearchResult, food: FatSecretFood): Food
 // ---- HTTP ----
 
 export function isFatSecretConfigured(): boolean {
+  return external().fatsecret.isConfigured();
+}
+
+export function isFatSecretConfiguredLive(): boolean {
   return !!(process.env.FATSECRET_CLIENT_ID && process.env.FATSECRET_CLIENT_SECRET);
 }
 
@@ -314,6 +319,11 @@ async function getToken(): Promise<string | null> {
 
 /** Calls a server.api method; returns parsed JSON or null on any transport or API error. */
 async function callApi(params: Record<string, string>): Promise<any | null> {
+  return external().fatsecret.call(params);
+}
+
+/** The live server.api call: bearer token, request, and error-code handling. */
+export async function callApiLive(params: Record<string, string>): Promise<any | null> {
   try {
     const bearer = await getToken();
     if (!bearer) return null;

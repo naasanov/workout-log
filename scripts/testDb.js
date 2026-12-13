@@ -5,6 +5,8 @@
 // container or host port -- other Claude sessions share this Docker daemon
 // and its ports, so a second published port would collide.
 //
+// REQUIRE_TEST_DB=1 turns "database unreachable" from a skip into a failure (see isDbReachable).
+//
 // All of this only takes effect if the relevant DB_* env vars are not already
 // set by the caller, so `pnpm test` still works unmodified in CI/dev setups
 // that configure their own env.
@@ -69,7 +71,11 @@ async function isDbReachable() {
     });
     await conn.ping();
     return true;
-  } catch {
+  } catch (err) {
+    // CI sets REQUIRE_TEST_DB=1 so an unreachable database fails the run instead of skipping it.
+    if (process.env.REQUIRE_TEST_DB === '1') {
+      throw new Error(`REQUIRE_TEST_DB=1 but MySQL is unreachable at ${process.env.DB_HOST}:${process.env.DB_PORT}: ${err.message}`);
+    }
     return false;
   } finally {
     if (conn) await conn.end().catch(() => {});

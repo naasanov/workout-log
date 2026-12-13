@@ -17,6 +17,7 @@
     "typecheck": "tsgo --noEmit",
     "typecheck:client": "pnpm --dir client run typecheck",
     "verify": "pnpm run typecheck && pnpm run typecheck:client && pnpm test",
+    "e2e": "pnpm --dir client run e2e",
     "heroku-postbuild": "pnpm run build && cd client && pnpm install --frozen-lockfile && pnpm run build"
   },
   "keywords": [],

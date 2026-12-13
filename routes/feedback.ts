@@ -6,6 +6,7 @@ import { authenticateToken } from './auth';
 import { User } from '../types';
 import pool from '../database';
 import handleSqlError from '../utils/handleSqlError';
+import { external } from '../services/external';
 
 const router = Router();
 router.use(authenticateToken);
@@ -120,8 +121,7 @@ async function createGithubIssue(
   attachmentRows: AttachmentRow[],
   baseUrl: string,
 ): Promise<GithubIssueResult> {
-  const token = process.env.GITHUB_TOKEN;
-  if (!token) return { ok: true };
+  if (!external().github.isConfigured()) return { ok: true };
 
   try {
     const repo = getGithubRepo();
@@ -147,39 +147,25 @@ async function createGithubIssue(
       `**Submitted by:** ${submitterEmail}\n\n` +
       `---\n\n${body.message}${attachmentSection}`;
 
-    const issueRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      body: JSON.stringify({
-        title,
-        body: issueBody,
-        labels: [categoryLabel],
-      }),
-      signal: AbortSignal.timeout(8000),
+    const issue = await external().github.createIssue({
+      repo,
+      title,
+      body: issueBody,
+      labels: [categoryLabel],
     });
 
-    if (!issueRes.ok) {
+    if (!issue.ok) {
       // Logged with the status so an expired/revoked token (401/403) is
       // obvious in Heroku logs without needing the response body.
-      console.error(`[feedback] issue creation failed: ${issueRes.status}`);
-      return { ok: false };
-    }
-
-    const issueData = (await issueRes.json()) as { number?: number };
-    if (typeof issueData.number !== 'number') {
-      console.error('[feedback] issue creation response had no number');
+      if (issue.status !== undefined) console.error(`[feedback] issue creation failed: ${issue.status}`);
+      else console.error('[feedback] issue creation response had no number');
       return { ok: false };
     }
 
     try {
       await pool.query(
         `UPDATE feedback SET issue_number = ? WHERE id = ?`,
-        [issueData.number, feedbackId],
+        [issue.number, feedbackId],
       );
     } catch (err) {
       // The issue exists, so this is still a success for the user; only

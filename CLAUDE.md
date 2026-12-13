@@ -70,6 +70,13 @@ Test files share one schema and empty it between tests, which is why `pnpm test`
 Do not mock `pool.query` in tests that cover SQL. Most of these are characterization tests
 guarding a refactor, and a mock only asserts the query string was retyped identically.
 
+**End-to-end tests and fakes.** Playwright lives in `client/e2e` (`pnpm run e2e`; phone and
+desktop projects, seeded by `seeds/e2e.js`). Every third-party service goes through
+`services/external/` and is faked when `PEAK_FAKE_EXTERNALS=1`, the assistant scripted per test.
+Overhaul tasks ship e2e specs for their acceptance criteria on both viewports. CI
+(`.github/workflows/ci.yml`) sets `REQUIRE_TEST_DB=1` so DB tests fail rather than skip.
+Details: `docs/testing.md`.
+
 ## Conventions that bite
 
 - **Validation.** Parse input with `parseBody` / `parseQuery` / `parseParams` (or the `validate({ body, query, params })`

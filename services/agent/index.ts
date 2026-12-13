@@ -4,11 +4,11 @@
 import { streamText, stepCountIs, convertToModelMessages } from 'ai';
 import type { ModelMessage, ToolSet } from 'ai';
 import { RowDataPacket } from 'mysql2';
-import { openai } from '@ai-sdk/openai';
 import pool from '../../database';
 import * as store from '../nutrition/store';
 import { recordUsage, usageDataFromFinishResult } from '../nutrition/usage';
 import { getUserFlags } from '../flags';
+import { external } from '../external';
 import { buildSystemPrompt, ConfirmedResult } from './prompt';
 import { assembleTools, ToolContext, ToolModule, readToolModules } from './tools/registry';
 import { nutritionTools } from './tools/nutrition';
@@ -287,7 +287,7 @@ export async function streamChat({
   const model = resolveAgentModel();
 
   const result = streamText({
-    model: openai(model),
+    model: external().llm.languageModel(model),
     system,
     messages: modelMessages,
     // Bounds a turn at roughly double the flagship cross-domain analysis case

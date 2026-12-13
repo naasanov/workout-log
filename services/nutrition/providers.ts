@@ -15,6 +15,7 @@ import { FoodSearchResult, FoodPortion } from '../../shared/nutrition';
 import { searchCustomFoods } from './store';
 import { normalizeFoodName } from './foodName';
 import { searchFatSecret, getFatSecretFood, getFatSecretPortions, applyDetail } from './fatsecret';
+import { external } from '../external';
 
 const USER_AGENT = 'WorkoutLogApp/1.0 (nutrition tracker; contact: admin@example.com)';
 
@@ -330,7 +331,7 @@ async function searchUsdaOnce(
 }
 
 /** USDA text search with OFF fallback → ranked candidate foods with per-100g macros. */
-async function searchUsdaOrOff(query: string): Promise<FoodSearchResult[]> {
+export async function searchUsdaOrOff(query: string): Promise<FoodSearchResult[]> {
   const apiKey = getUsdaApiKey();
   const queryTokens = tokenize(query);
 
@@ -371,8 +372,8 @@ export function mergeSourceResults(
 
 /** USDA (OFF fallback) and FatSecret searched in parallel, merged with each result labeled by source. */
 export async function searchFoods(query: string): Promise<FoodSearchResult[]> {
-  const [external, fatsecret] = await Promise.all([searchUsdaOrOff(query), searchFatSecret(query, FATSECRET_MERGE_LIMIT)]);
-  return mergeSourceResults(external, fatsecret, query);
+  const [usdaOrOff, fatsecret] = await Promise.all([external().food.searchUsdaOrOff(query), searchFatSecret(query, FATSECRET_MERGE_LIMIT)]);
+  return mergeSourceResults(usdaOrOff, fatsecret, query);
 }
 
 /** Fetch household serving portions for a food from USDA FDC, OFF, or FatSecret.
@@ -389,7 +390,13 @@ export async function getPortions(source: 'usda' | 'off' | 'fatsecret', ref: str
     return [];
   }
 
-  // USDA: fetch the full food detail record
+  const portions = await external().food.usdaPortions(ref);
+  portionsCache.set(cacheKey, portions);
+  return portions;
+}
+
+/** Live USDA FDC food detail request mapped to household portions; [] on any failure. */
+export async function fetchUsdaPortions(ref: string): Promise<FoodPortion[]> {
   try {
     const apiKey = getUsdaApiKey();
     const url = `https://api.nal.usda.gov/fdc/v1/food/${encodeURIComponent(ref)}?api_key=${encodeURIComponent(apiKey)}`;
@@ -403,7 +410,6 @@ export async function getPortions(source: 'usda' | 'off' | 'fatsecret', ref: str
       } else {
         console.warn(`[nutrition/providers] USDA FDC portions request returned ${resp.status} for fdcId ${ref}`);
       }
-      portionsCache.set(cacheKey, []);
       return [];
     }
 
@@ -463,11 +469,9 @@ export async function getPortions(source: 'usda' | 'off' | 'fatsecret', ref: str
     portions.sort((a, b) => a.grams - b.grams);
     const result = portions.slice(0, 8);
 
-    portionsCache.set(cacheKey, result);
     return result;
   } catch (err) {
     console.warn(`[nutrition/providers] USDA FDC portions request failed for fdcId ${ref}:`, err);
-    portionsCache.set(cacheKey, []);
     return [];
   }
 }
@@ -553,6 +557,11 @@ export async function searchAllFoodsWithPortions(userUuid: string, query: string
 
 /** Open Food Facts barcode lookup → product as a FoodSearchResult, or null if not found. */
 export async function lookupBarcode(code: string): Promise<FoodSearchResult | null> {
+  return external().food.lookupBarcode(code);
+}
+
+/** Live Open Food Facts barcode request, memoized per code. */
+export async function lookupBarcodeFromOff(code: string): Promise<FoodSearchResult | null> {
   // Check cache first
   const cached = cache.get(`off-barcode-${code}`);
   if (cached) return cached;

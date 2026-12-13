@@ -36,7 +36,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "echo \"No test runner is configured for the client\" && exit 1",
-    "typecheck": "tsgo --noEmit"
+    "typecheck": "tsgo --noEmit",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install --with-deps chromium"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",

@@ -8,7 +8,7 @@ import {
   narrowBilledCostToUser,
   toBilledCostReport,
 } from '../services/nutrition/usage';
-import { getActualCostReport } from '../services/nutrition/openaiCosts';
+import { external } from '../services/external';
 import handleSqlError from '../utils/handleSqlError';
 import { User } from '../types';
 import type { OwnerUsageReport } from '../shared/nutritionUsage';
@@ -72,7 +72,7 @@ router.get('/usage', async (req, res): Promise<any> => {
     const data = await getOwnerUsageReport(from, to, userUuid);
     // Actual cost is org/project-wide (OpenAI has no per-user billing split),
     // so it's fetched for the range regardless of the userUuid filter above.
-    const actualCost = await getActualCostReport(from, to);
+    const actualCost = await external().openaiCosts.getActualCostReport(from, to);
 
     // Billed cost apportions actualCost's daily totals across users by their
     // estimated-cost share (see apportionBilledCost). Only attempted when the

@@ -3,7 +3,7 @@
 // Moved essentially verbatim from the former services/nutrition/agent.ts.
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
-import { openai } from '@ai-sdk/openai';
+import { external } from '../../external';
 import { z } from 'zod';
 import {
   proposeEntryArgsSchema,
@@ -399,7 +399,7 @@ export const nutritionTools: ToolModule = ({ userUuid, selectedDate, flags }: To
      * nothing useful (and no scanned-barcode grounding is available). Always cite
      * the source URL in your reply. Use ingredient source: 'manual' for web-derived items.
      */
-    web_search: openai.tools.webSearch(),
+    web_search: external().llm.webSearchTool(),
 
     /**
      * propose_entry: echoes its validated args as output so the stream terminates

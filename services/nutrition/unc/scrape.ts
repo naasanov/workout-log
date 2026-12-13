@@ -10,6 +10,8 @@
 // tabpanels/stations with plain indexOf first, then only regex-scanning the resulting
 // (much smaller) substrings for items.
 
+import { external } from '../../external';
+
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -393,6 +395,11 @@ export function parseRecipeHtml(html: string, recipeNumber: number): UncRecipe {
  * 'error').
  */
 export async function fetchMenuDay(slug: string, date: string): Promise<UncMenuDay> {
+  return external().unc.fetchMenuDay(slug, date);
+}
+
+/** The live menu page request behind fetchMenuDay. */
+export async function fetchMenuDayLive(slug: string, date: string): Promise<UncMenuDay> {
   let resp: Response;
   try {
     const url = `https://dining.unc.edu/locations/${encodeURIComponent(slug)}/?date=${encodeURIComponent(date)}`;
@@ -434,6 +441,11 @@ export async function fetchMenuDay(slug: string, date: string): Promise<UncMenuD
  * same "one bad item shouldn't take down a batch" contract as providers.ts.
  */
 export async function fetchRecipe(recipeNumber: number): Promise<UncRecipe | null> {
+  return external().unc.fetchRecipe(recipeNumber);
+}
+
+/** The live recipe request behind fetchRecipe. */
+export async function fetchRecipeLive(recipeNumber: number): Promise<UncRecipe | null> {
   try {
     const url = `https://dining.unc.edu/wp-content/themes/nmc_dining/ajax-content/recipe.php?recipe=${recipeNumber}&hide_allergens=0`;
     const resp = await fetch(url, {
