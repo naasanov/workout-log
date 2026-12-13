@@ -2,8 +2,12 @@ name: CI
 
 # Every push to any branch and every pull request. Each step is a plain command that also
 # runs locally; see docs/testing.md.
+# Docs-only pushes (plan status updates) skip CI so they never cancel a code run.
 on:
   push:
+    paths-ignore:
+      - "docs/**"
+      - "memory/**"
   pull_request:
 
 permissions:
@@ -25,7 +29,7 @@ env:
 jobs:
   checks:
     name: Typecheck, migrations, server tests, client build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.58 has no browsers for 26.04
     timeout-minutes: 20
     services:
       mysql:
@@ -73,7 +77,7 @@ jobs:
 
   e2e:
     name: Playwright end-to-end
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.58 has no browsers for 26.04
     timeout-minutes: 25
     services:
       mysql:
