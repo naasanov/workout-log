@@ -60,7 +60,15 @@ test('apiV1 routes', async (t) => {
 
   await db.setupTestDb();
   const apiV1 = db.requireTs('routes/apiV1.ts').default;
-  const { server, baseUrl } = await db.startTestServer(BASE, apiV1);
+  const { errorHandler } = db.requireTs('middleware/errorHandler.ts');
+  const express = require('express');
+  const app = express();
+  app.use(express.json());
+  app.use(BASE, apiV1);
+  app.use(errorHandler);
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   t.beforeEach(async () => {
     await db.resetDb();
@@ -332,7 +340,7 @@ test('apiV1 routes', async (t) => {
     const apiKey = await mintApiKey(baseUrl, user);
     const { status, body } = await req(baseUrl, 'GET', '/variations', { apiKey });
     assert.equal(status, 400);
-    assert.equal(body.message, 'Query parameter movementId is required');
+    assert.match(body.message, /movementId/);
   });
 
   await t.test('POST /variations creates a variation with defaulted reps; GET lists {id,label,weight,reps,date}', async () => {
@@ -439,7 +447,7 @@ test('apiV1 routes', async (t) => {
     assert.deepEqual(history.body.data, []);
   });
 
-  await t.test('PATCH /variations/:id with a weight logs a history point (weight-only, no dedupe)', async () => {
+  await t.test('PATCH /variations/:id with a weight logs one history point; an unchanged repeat adds none', async () => {
     const user = await db.createTestUser();
     const apiKey = await mintApiKey(baseUrl, user);
     const { movementId } = await createWorkoutMovement(apiKey);
@@ -450,18 +458,17 @@ test('apiV1 routes', async (t) => {
     const variationId = created.data.id;
 
     await req(baseUrl, 'PATCH', `/variations/${variationId}`, { apiKey, body: { weight: 100 } });
-    await wait(75); // the history insert is fire-and-forget, not awaited by the route
     await req(baseUrl, 'PATCH', `/variations/${variationId}`, { apiKey, body: { weight: 100 } });
-    await wait(75); // same weight logged twice on purpose -- no dedupe, unlike the main API
+    await req(baseUrl, 'PATCH', `/variations/${variationId}`, { apiKey, body: { weight: 110 } });
 
     const { status, body } = await req(baseUrl, 'GET', `/history/${variationId}`, { apiKey });
     assert.equal(status, 200);
-    assert.equal(body.data.length, 2);
+    // Same history rules as the app: the repeated 100 is deduped, 110 is a new point.
+    assert.deepEqual(body.data.map((p) => p.weight), [100, 110]);
     // Weight-only shape: apiV1's history endpoint has never returned reps,
     // unlike the main API's equivalent -- preserved deliberately by the refactor.
     for (const point of body.data) {
       assert.deepEqual(Object.keys(point).sort(), ['date', 'weight']);
-      assert.equal(point.weight, 100);
     }
   });
 

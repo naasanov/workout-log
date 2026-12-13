@@ -129,7 +129,7 @@ router.post('/login', async (req, res): Promise<any> => {
   let data: RowDataPacket;
   try {
     [[data]] = await pool.query<RowDataPacket[]>(`
-            SELECT BIN_TO_UUID(user_uuid) as uuid, password, email, time_zone
+            SELECT BIN_TO_UUID(user_uuid) as uuid, password, email, time_zone, body_weight_unit, lift_unit
             FROM users
             WHERE users.email = ?
         `, [email])
@@ -162,7 +162,9 @@ router.post('/login', async (req, res): Promise<any> => {
       user: {
         uuid: data.uuid,
         email: data.email,
-        timeZone: data.time_zone ?? null
+        timeZone: data.time_zone ?? null,
+        bodyWeightUnit: data.body_weight_unit,
+        liftUnit: data.lift_unit
       }
     }
   })

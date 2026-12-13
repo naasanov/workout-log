@@ -5,7 +5,11 @@ import { parseISO } from 'date-fns';
 import pool from '../database';
 import { resolveEntryDate } from '../services/time/userToday';
 import handleSqlError from '../utils/handleSqlError';
-import { validateId, validateLabel, validateVariation } from '../utils/validation';
+import { validateId, validateLabel, isValidISO } from '../utils/validation';
+import { parseBody, parseParams, parseQuery } from '../utils/validate';
+import { z } from 'zod';
+import { fromStoredLb, toStoredLb, type WeightUnit } from '../shared/pure/units';
+import { resolveApiUnit, weightUnitSchema } from '../services/units';
 import { authenticateApiKey, hashApiKey } from '../middleware/apiKey';
 import { authenticateToken } from './auth';
 import SqlError from '../utils/sqlErrors';
@@ -240,51 +244,80 @@ router.delete('/movements/:id', async (req, res): Promise<any> => {
 // Variations
 // ---------------------------------------------------------------------------
 
+// Weights cross this API in `unit` (the `unit` body/query param, else the
+// user's lift unit) and are stored in pounds.
+const idSchema = z.string().regex(/^\d+$/, 'must be a positive integer')
+    .refine(v => Number.isSafeInteger(Number(v)) && Number(v) >= 1, 'must be a positive integer');
+const idOrNumberSchema = z.union([z.number().int().positive(), idSchema]).transform(String);
+const labelSchema = z.string().max(50, 'must not exceed 50 characters');
+const weightSchema = z.number().finite().min(0, 'must be a non-negative number');
+const repsSchema = z.number().int().min(0, 'must be a non-negative integer');
+const isoDateSchema = z.string().refine(v => isValidISO(v), 'must be an ISO 8601 formatted date string');
+const unitQuerySchema = z.object({ unit: weightUnitSchema.optional() });
+const movementQuerySchema = z.object({ movementId: idSchema, unit: weightUnitSchema.optional() });
+const idParamsSchema = z.object({ id: idSchema });
+const historyParamsSchema = z.object({ variationId: idSchema });
+const createVariationSchema = z.object({
+    label: labelSchema,
+    weight: weightSchema.optional(),
+    reps: repsSchema.optional(),
+    movementId: idOrNumberSchema,
+    unit: weightUnitSchema.optional(),
+});
+const updateVariationSchema = z.object({
+    label: labelSchema.optional(),
+    weight: weightSchema.optional(),
+    reps: repsSchema.optional(),
+    date: isoDateSchema.optional(),
+    unit: weightUnitSchema.optional(),
+}).strict().refine(
+    v => Object.keys(v).some(k => k !== 'unit'),
+    'provide at least one of label, weight, reps, date',
+);
+
 router.get('/variations', async (req, res): Promise<any> => {
-    const movementId = req.query.movementId as string;
-    if (!movementId) {
-        return res.status(400).json({ message: "Query parameter movementId is required" });
-    }
-    if (!validateId(movementId, res)) return;
+    const query = parseQuery(movementQuerySchema, req);
+    const movementId = query.movementId;
     const { uuid } = res.locals.user;
 
     // Mirrors the movements route above: a foreign/nonexistent movementId
     // produces an empty list rather than a 404, matching the original join.
     let data: { id: number; label: string; weight: number | null; reps: number; date: Date | string }[] = [];
+    let unit: WeightUnit = 'lb';
     try {
+        unit = await resolveApiUnit(uuid, query.unit);
         if (await workoutsStore.ownsMovement(uuid, movementId)) {
             const rows = await workoutsStore.listVariationsForMovement(movementId);
             // Drop `notes`: this endpoint's wire shape has never included it.
-            data = rows.map(({ id, label, weight, reps, date }) => ({ id, label, weight, reps, date }));
+            data = rows.map(({ id, label, weight, reps, date }) => ({
+                id, label, weight: weight == null ? null : fromStoredLb(weight, unit), reps, date,
+            }));
         }
     } catch (error) {
         return handleSqlError(error, res);
     }
 
-    res.status(200).json({ data, message: `Successfully retrieved variations for movement ${movementId}` });
+    res.status(200).json({ data, unit, message: `Successfully retrieved variations for movement ${movementId}` });
 });
 
 router.post('/variations', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
-    const { label, weight, reps, movementId } = req.body;
-    if (!validateLabel(label, res)) return;
-    if (!movementId || !validateId(String(movementId), res)) return;
-
-    const body = { label, weight, reps };
-    if (!validateVariation(body, res)) return;
+    const { label, weight, reps, movementId, unit: explicitUnit } = parseBody(createVariationSchema, req);
 
     let id: number;
     try {
         // Checked via store.ownsMovement before creating: a movementId that
         // exists but belongs to another user 404s here rather than reaching
         // the foreign-key check below, which can't tell the two cases apart.
-        if (!(await workoutsStore.ownsMovement(uuid, String(movementId)))) {
+        if (!(await workoutsStore.ownsMovement(uuid, movementId))) {
             return res.status(404).json({ message: `Movement with id ${movementId} not found` });
         }
+        const unit = weight === undefined ? undefined : await resolveApiUnit(uuid, explicitUnit);
+        const weightLb = weight === undefined || !unit ? undefined : toStoredLb(weight, unit);
         // reps defaulted to 0 here (not left undefined) because the shared
         // insert binds it positionally, and an undefined reps would send a
         // literal SQL NULL against the NOT NULL column.
-        id = await workoutsStore.createVariation(movementId, label, weight, reps ?? 0, new Date());
+        id = await workoutsStore.createVariation(movementId, label, weightLb, reps ?? 0, new Date());
     } catch (error) {
         return handleSqlError(error, res, {
             [NO_REFERENCE_ERROR]: [404, `Movement with id ${movementId} not found`]
@@ -297,50 +330,27 @@ router.post('/variations', async (req, res): Promise<any> => {
     });
 });
 
+// Goes through workoutsStore.updateVariation, the same path as the app's
+// PATCH /api/variations/:id, so an API edit records the same history point.
 router.patch('/variations/:id', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
-    const variationId = req.params.id;
-    if (!validateId(variationId, res)) return;
-
-    const allowedFields = ['label', 'weight', 'reps', 'date'];
-    const invalidFields = Object.keys(req.body).filter(key => !allowedFields.includes(key));
-    if (invalidFields.length > 0) {
-        return res.status(400).json({
-            message: `Invalid fields: ${invalidFields.join(', ')}. Allowed: ${allowedFields.join(', ')}.`
-        });
-    }
-    if (!validateVariation(req.body, res)) return;
-    if (req.body.date) {
-        req.body.date = new Date(parseISO(req.body.date));
-    }
+    const { id: variationId } = parseParams(idParamsSchema, req);
+    const { unit: explicitUnit, date, ...fields } = parseBody(updateVariationSchema, req);
 
     let updated: boolean;
     try {
-        // Checked via store.ownsVariation before updating, so a variation
-        // owned by someone else 404s here -- and the history insert below
-        // never runs, since it's gated behind the same success path.
-        if (!(await workoutsStore.ownsVariation(uuid, variationId))) {
-            return res.status(404).json({ message: `No variation with id ${variationId}` });
+        const changes: Record<string, unknown> = { ...fields };
+        if (date !== undefined) changes.date = new Date(parseISO(date));
+        if (fields.weight !== undefined) {
+            changes.weight = toStoredLb(fields.weight, await resolveApiUnit(uuid, explicitUnit));
         }
-        updated = await workoutsStore.updateVariationFields(variationId, req.body);
+        updated = await workoutsStore.updateVariation(uuid, variationId, changes);
     } catch (error) {
         return handleSqlError(error, res);
     }
 
     if (!updated) {
         return res.status(404).json({ message: `No variation with id ${variationId}` });
-    }
-
-    // Kept inline rather than store.appendHistoryIfChanged: that helper only
-    // fires on the variation's post-update weight, dedupes against the latest
-    // history row, and also records reps -- three behavior differences from
-    // this endpoint's always-insert, weight-only, req.body-driven history log.
-    if ('weight' in req.body && req.body.weight != null) {
-        const historyDate = req.body.date ?? new Date();
-        pool.query<ResultSetHeader>(`
-            INSERT INTO variation_history (variation_id, weight, date)
-            VALUES (?, ?, ?)
-        `, [variationId, req.body.weight, historyDate]).catch(() => {});
     }
 
     res.status(200).json({ message: `Successfully updated variation with id ${variationId}` });
@@ -378,14 +388,16 @@ router.delete('/variations/:id', async (req, res): Promise<any> => {
 // history. A variation owned by someone else 404s so ids stay unenumerable.
 router.get('/history/:variationId', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
-    const variationId = req.params.variationId;
-    if (!validateId(variationId, res)) return;
+    const { variationId } = parseParams(historyParamsSchema, req);
+    const query = parseQuery(unitQuerySchema, req);
 
     let history: workoutsStore.HistoryEntry[];
+    let unit: WeightUnit = 'lb';
     try {
         if (!(await workoutsStore.ownsVariation(uuid, variationId))) {
             return res.status(404).json({ message: `No variation with id ${variationId}` });
         }
+        unit = await resolveApiUnit(uuid, query.unit);
         history = await workoutsStore.getHistory(variationId);
     } catch (error) {
         return handleSqlError(error, res);
@@ -393,10 +405,13 @@ router.get('/history/:variationId', async (req, res): Promise<any> => {
 
     // Drop `reps`: this endpoint's wire shape has always been weight-only,
     // unlike the main API's equivalent which also returns reps.
-    const data = history.map(({ weight, date }) => ({ weight, date }));
+    const data = history.map(({ weight, date }) => ({
+        weight: weight == null ? null : fromStoredLb(weight, unit), date,
+    }));
 
     res.status(200).json({
         data,
+        unit,
         message: `Successfully retrieved history for variation with id ${variationId}`
     });
 });
@@ -407,6 +422,9 @@ router.get('/history/:variationId', async (req, res): Promise<any> => {
 
 router.get('/summary', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
+    const query = parseQuery(unitQuerySchema, req);
+    let unit: WeightUnit = 'lb';
+    const toUnit = (w: number | null) => (w == null ? null : fromStoredLb(w, unit));
 
     type SummaryMovement = { id: number; label: string; workoutId: number };
     type SummaryVariation = {
@@ -421,11 +439,12 @@ router.get('/summary', async (req, res): Promise<any> => {
     const historyByVariation: Record<number, { weight: number | null; date: Date | string }[]> = {};
 
     try {
+        unit = await resolveApiUnit(uuid, query.unit);
         const sectionRows = await workoutsStore.listSectionsForUser(uuid);
         sections = sectionRows.map(({ id, label }) => ({ id, label }));
 
         if (sections.length === 0) {
-            return res.status(200).json({ data: [], message: "No workouts found" });
+            return res.status(200).json({ data: [], unit, message: "No workouts found" });
         }
 
         // No bulk "movements for many sections" service call exists, so this
@@ -439,7 +458,7 @@ router.get('/summary', async (req, res): Promise<any> => {
 
         if (movements.length === 0) {
             const data = sections.map(s => ({ ...s, movements: [] }));
-            return res.status(200).json({ data, message: "Summary retrieved" });
+            return res.status(200).json({ data, unit, message: "Summary retrieved" });
         }
 
         const movementIds = movements.map(m => String(m.id));
@@ -457,7 +476,7 @@ router.get('/summary', async (req, res): Promise<any> => {
             historyByVariation[v.id] = fullHistory
                 .slice(-10)
                 .reverse()
-                .map(({ weight, date }) => ({ weight, date }));
+                .map(({ weight, date }) => ({ weight: toUnit(weight), date }));
         }
     } catch (error) {
         return handleSqlError(error, res);
@@ -470,7 +489,7 @@ router.get('/summary', async (req, res): Promise<any> => {
         variationsByMovement[v.movementId].push({
             id: v.id,
             label: v.label,
-            currentWeight: v.weight,
+            currentWeight: toUnit(v.weight),
             currentReps: v.reps,
             lastUpdated: v.date,
             recentHistory: historyByVariation[v.id] ?? []
@@ -494,7 +513,7 @@ router.get('/summary', async (req, res): Promise<any> => {
         movements: movementsBySection[s.id] ?? []
     }));
 
-    res.status(200).json({ data, message: "Summary retrieved successfully" });
+    res.status(200).json({ data, unit, message: "Summary retrieved successfully" });
 });
 
 // ---------------------------------------------------------------------------
@@ -659,7 +678,6 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             name: proposedEntry.name,
             source: proposedEntry.source ?? 'text',
             barcode: proposedEntry.barcode ?? null,
-            raw_llm_json: proposedEntry,
             // Ingredients carry EITHER a weight basis (grams) OR a serving basis
             // (serving_qty + serving_label) — never both, never neither (see
             // checkIngredientBasis in shared/nutrition.ts). A UNC dining ingredient

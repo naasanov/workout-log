@@ -201,29 +201,17 @@ router.patch('/:variationId', async (req, res): Promise<any> => {
         req.body.date = new Date(parseISO(req.body.date));
     }
 
+    // Weights in this route are pounds; the client converts with shared/pure/units.
     const { uuid }: User = res.locals.user;
-    try {
-        if (!await store.ownsVariation(uuid, variationId)) {
-            return res.status(404).json({ message: `No variation with id ${variationId}` });
-        }
-    } catch (error) {
-        return handleSqlError(error, res);
-    }
-
     let updated: boolean;
     try {
-        updated = await store.updateVariationFields(variationId, req.body);
+        updated = await store.updateVariation(uuid, variationId, req.body);
     } catch (error) {
         return handleSqlError(error, res)
     }
 
     if (!updated) {
         return res.status(404).json({ message: `No variation with id ${variationId}` });
-    }
-
-    if ('weight' in req.body || 'reps' in req.body) {
-        const historyDate = req.body.date ?? new Date();
-        await store.appendHistoryIfChanged(variationId, historyDate);
     }
 
     res.status(200).json({ message: `Successfully updated ${Object.keys(req.body).join(', ')} of variation with id ${variationId}` });

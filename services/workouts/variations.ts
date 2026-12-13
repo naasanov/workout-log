@@ -218,3 +218,18 @@ export async function deleteVariation(uuid: string, variationId: string): Promis
     `, [variationId, uuid]);
     return result.affectedRows > 0;
 }
+
+/**
+ * The one variation-edit path for the app and the public API: confirms
+ * ownership, applies the fields, and appends a history point when weight or
+ * reps changed. Returns false when the variation is not found or not owned.
+ */
+export async function updateVariation(uuid: string, variationId: string, fields: Record<string, unknown>): Promise<boolean> {
+    if (!(await ownsVariation(uuid, variationId))) return false;
+    if (!(await updateVariationFields(variationId, fields))) return false;
+    if ('weight' in fields || 'reps' in fields) {
+        const historyDate = (fields.date as Date | undefined) ?? new Date();
+        await appendHistoryIfChanged(variationId, historyDate);
+    }
+    return true;
+}

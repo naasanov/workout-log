@@ -17,3 +17,18 @@ export function toDisplayWeight(storedLb: number, unit: WeightUnit): number {
   const value = unit === 'kg' ? lbToKg(storedLb) : storedLb;
   return Math.round(value * 10) / 10;
 }
+
+export const WEIGHT_UNITS: readonly WeightUnit[] = ['lb', 'kg'];
+
+// Typed input in `unit` to the pounds that get stored. Unrounded, so a kg
+// value converted to pounds and back is exact to display precision.
+export function toStoredLb(value: number, unit: WeightUnit): number {
+  return unit === 'kg' ? kgToLb(value) : value;
+}
+
+// A stored-pounds value in `unit`, rounded to three decimals to hide
+// floating point noise. API responses use this; the UI uses toDisplayWeight.
+export function fromStoredLb(storedLb: number, unit: WeightUnit): number {
+  const value = unit === 'kg' ? lbToKg(storedLb) : storedLb;
+  return Math.round(value * 1000) / 1000;
+}

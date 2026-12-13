@@ -10,6 +10,7 @@ import { agentInstructionsSchema } from "../shared/agentInstructions";
 import { z } from "zod";
 import { parseBody } from "../utils/validate";
 import { isValidTimeZone } from "../services/time/userToday";
+import { getUnitSettings, updateUnitSettings, weightUnitSchema } from "../services/units";
 
 const router = Router();
 router.use(authenticateToken);
@@ -104,6 +105,24 @@ router.put('/time-zone', async (req, res): Promise<any> => {
     return res.status(200).json({ data: { timeZone }, message: "Time zone saved" });
 });
 
+const unitsSchema = z.object({
+    bodyWeightUnit: weightUnitSchema.optional(),
+    liftUnit: weightUnitSchema.optional(),
+}).strict().refine(v => v.bodyWeightUnit !== undefined || v.liftUnit !== undefined, 'provide bodyWeightUnit, liftUnit or both');
+
+// Display units only: stored weights stay in pounds and app routes exchange
+// pounds, so changing a unit never rewrites data.
+router.put('/units', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const changes = parseBody(unitsSchema, req);
+    try {
+        const data = await updateUnitSettings(uuid, changes);
+        return res.status(200).json({ data, message: "Units saved" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
 // Read
 router.get('/', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;
@@ -111,7 +130,8 @@ router.get('/', async (req, res): Promise<any> => {
     let data: RowDataPacket;
     try {
         [[data]] = await pool.query<RowDataPacket[]>(`
-            SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone AS timeZone
+            SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone AS timeZone,
+                   body_weight_unit AS bodyWeightUnit, lift_unit AS liftUnit
             FROM users
             WHERE user_uuid = UUID_TO_BIN(?);
         `, [uuid])

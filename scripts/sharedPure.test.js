@@ -33,7 +33,7 @@ test('shared/pure files import only siblings', () => {
   }
 });
 
-const { lbToKg, kgToLb, toDisplayWeight, KG_PER_LB } = require('../shared/pure/units.ts');
+const { lbToKg, kgToLb, toDisplayWeight, toStoredLb, fromStoredLb, KG_PER_LB } = require('../shared/pure/units.ts');
 const { estimate1RM } = require('../shared/pure/oneRepMax.ts');
 const { scaleMacros, round2 } = require('../shared/pure/macros.ts');
 
@@ -49,6 +49,17 @@ test('toDisplayWeight rounds to one decimal in the requested unit', () => {
   assert.equal(toDisplayWeight(225.04, 'lb'), 225);
   assert.equal(toDisplayWeight(225, 'kg'), 102.1);
   assert.equal(toDisplayWeight(135, 'kg'), 61.2);
+});
+
+test('toStoredLb and fromStoredLb round trip kg exactly to display precision', () => {
+  assert.equal(toStoredLb(135, 'lb'), 135);
+  assert.ok(Math.abs(toStoredLb(100, 'kg') - 220.46226218487757) < 1e-9);
+  assert.equal(fromStoredLb(225, 'lb'), 225);
+  assert.equal(fromStoredLb(225.04, 'lb'), 225.04);
+  assert.equal(fromStoredLb(220.46226218487757, 'kg'), 100);
+  for (const kg of [0, 20, 57.5, 100, 182.4, 317.125]) {
+    assert.equal(fromStoredLb(toStoredLb(kg, 'kg'), 'kg'), kg);
+  }
 });
 
 test('estimate1RM uses Epley and falls back to the weight without reps', () => {
