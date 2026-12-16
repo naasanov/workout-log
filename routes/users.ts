@@ -8,7 +8,11 @@ import { tabPreferencesSchema } from "../schemas/tabPreferences";
 import { getTabPreferences, putTabPreferences } from "../services/tabPreferences";
 import { agentInstructionsSchema } from "../shared/agentInstructions";
 import { z } from "zod";
-import { parseBody } from "../utils/validate";
+import bcrypt from "bcrypt";
+import { parseBody, ValidationError } from "../utils/validate";
+import { assignMissingInviteCode, formatInviteCode } from "../services/auth/inviteCodes";
+import { clearSessionCookie } from "../services/auth/sessions";
+import { buildExport, deleteAccount } from "../services/auth/accountData";
 import { isValidTimeZone } from "../services/time/userToday";
 import { getUnitSettings, updateUnitSettings, weightUnitSchema } from "../services/units";
 
@@ -123,6 +127,46 @@ router.put('/units', async (req, res): Promise<any> => {
     }
 });
 
+const deleteAccountSchema = z.object({
+    confirm: z.string().trim().toLowerCase().refine(v => v === 'delete', 'Type "delete" to confirm'),
+    password: z.string().min(1, 'Password is required'),
+});
+
+// Immediate, irreversible erase of everything the user owns.
+router.delete('/me', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const { password } = parseBody(deleteAccountSchema, req);
+    try {
+        const [[row]] = await pool.query<RowDataPacket[]>(
+            'SELECT password FROM users WHERE user_uuid = UUID_TO_BIN(?);',
+            [uuid],
+        );
+        // Google re-confirm replaces this password check for Google-only accounts once Google sign-in exists.
+        if (!row || !(await bcrypt.compare(password, row.password))) {
+            throw new ValidationError('Password is incorrect', { password: 'Password is incorrect' });
+        }
+        await deleteAccount(uuid);
+    } catch (error) {
+        if (error instanceof ValidationError) throw error;
+        return handleSqlError(error, res);
+    }
+    clearSessionCookie(req, res);
+    return res.status(200).json({ message: "Account deleted" });
+});
+
+// Everything the user owns as one JSON download.
+router.get('/me/export', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    let data;
+    try {
+        data = await buildExport(uuid);
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="peak-export-${data.exportedAt.slice(0, 10)}.json"`);
+    return res.status(200).json(data);
+});
+
 // Read
 router.get('/', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;
@@ -131,13 +175,15 @@ router.get('/', async (req, res): Promise<any> => {
     try {
         [[data]] = await pool.query<RowDataPacket[]>(`
             SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone AS timeZone,
-                   body_weight_unit AS bodyWeightUnit, lift_unit AS liftUnit
+                   body_weight_unit AS bodyWeightUnit, lift_unit AS liftUnit, invite_code AS inviteCode
             FROM users
             WHERE user_uuid = UUID_TO_BIN(?);
         `, [uuid])
     } catch (error) {
         return handleSqlError(error, res)
     }
+    if (data && !data.inviteCode) data.inviteCode = await assignMissingInviteCode(uuid);
+    if (data?.inviteCode) data.inviteCode = formatInviteCode(data.inviteCode);
 
     if (!data) {
         return res.status(404).json({ message: `No user found with uuid ${uuid}` });

@@ -12,11 +12,13 @@ const E2E_PASSWORD = 'e2e-password-1';
 const E2E_USER = {
   uuid: '11111111-1111-4111-8111-111111111111',
   email: 'e2e-seeded@example.com',
+  inviteCode: 'SEEDED22',
   password: E2E_PASSWORD,
 };
 const E2E_EMPTY_USER = {
   uuid: '22222222-2222-4222-8222-222222222222',
   email: 'e2e-empty@example.com',
+  inviteCode: 'EMPTY222',
   password: E2E_PASSWORD,
 };
 
@@ -84,9 +86,9 @@ async function emptyAllTables(conn) {
 async function insertUsers(conn) {
   const hash = await bcrypt.hash(E2E_PASSWORD, 4);
   await conn.query(
-    `INSERT INTO users (user_uuid, email, password, unc_dining_enabled) VALUES
-     (UUID_TO_BIN(?), ?, ?, 1), (UUID_TO_BIN(?), ?, ?, 0)`,
-    [E2E_USER.uuid, E2E_USER.email, hash, E2E_EMPTY_USER.uuid, E2E_EMPTY_USER.email, hash],
+    `INSERT INTO users (user_uuid, email, password, unc_dining_enabled, invite_code) VALUES
+     (UUID_TO_BIN(?), ?, ?, 1, ?), (UUID_TO_BIN(?), ?, ?, 0, ?)`,
+    [E2E_USER.uuid, E2E_USER.email, hash, E2E_USER.inviteCode, E2E_EMPTY_USER.uuid, E2E_EMPTY_USER.email, hash, E2E_EMPTY_USER.inviteCode],
   );
 }
 

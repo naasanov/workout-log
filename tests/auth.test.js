@@ -121,13 +121,15 @@ test('auth sessions', async (t) => {
   });
 
   await t.test('signup validates the password rules and signs the new user in', async () => {
-    const weak = await post('/signup', { body: { email: 'new@example.com', password: 'weak' } });
+    const inviter = await db.createTestUser();
+    const inviteCode = inviter.inviteCode;
+    const weak = await post('/signup', { body: { email: 'new@example.com', password: 'weak', inviteCode } });
     assert.equal(weak.status, 400);
     assert.ok((await weak.json()).fieldErrors.password);
-    const ok = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD } });
+    const ok = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD, inviteCode } });
     assert.equal(ok.status, 201);
     assert.equal((await me(cookieOf(sessionCookie(ok).raw))).status, 200);
-    const dup = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD } });
+    const dup = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD, inviteCode } });
     assert.equal(dup.status, 409);
   });
 

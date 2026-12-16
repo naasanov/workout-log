@@ -7,6 +7,7 @@ import SqlError from '../utils/sqlErrors';
 import { parseBody, ValidationError } from '../utils/validate';
 import { authenticateSession } from '../middleware/authenticate';
 import { changePasswordBodySchema, loginBodySchema, signupBodySchema } from '../schemas/auth';
+import { assignMissingInviteCode, findInviterUuid, formatInviteCode, regenerateInviteCode, withFreshInviteCode } from '../services/auth/inviteCodes';
 import {
   SESSION_COOKIE,
   clearSessionCookie,
@@ -30,6 +31,7 @@ type UserRow = RowDataPacket & {
   time_zone?: string | null;
   body_weight_unit?: string;
   lift_unit?: string;
+  invite_code?: string;
 };
 
 function publicUser(row: UserRow) {
@@ -39,15 +41,17 @@ function publicUser(row: UserRow) {
     timeZone: row.time_zone ?? null,
     bodyWeightUnit: row.body_weight_unit,
     liftUnit: row.lift_unit,
+    inviteCode: row.invite_code ? formatInviteCode(row.invite_code) : null,
   };
 }
 
 async function loadUser(uuid: string): Promise<UserRow | undefined> {
   const [[row]] = await pool.query<UserRow[]>(
-    `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit
+    `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code
      FROM users WHERE user_uuid = UUID_TO_BIN(?)`,
     [uuid],
   );
+  if (row && !row.invite_code) row.invite_code = await assignMissingInviteCode(uuid);
   return row;
 }
 
@@ -76,13 +80,14 @@ router.post('/login', async (req, res): Promise<any> => {
   let user: (UserRow & { password: string }) | undefined;
   try {
     [[user]] = await pool.query<(UserRow & { password: string })[]>(
-      `SELECT BIN_TO_UUID(user_uuid) AS uuid, password, email, time_zone, body_weight_unit, lift_unit
+      `SELECT BIN_TO_UUID(user_uuid) AS uuid, password, email, time_zone, body_weight_unit, lift_unit, invite_code
        FROM users WHERE email = ?`,
       [email],
     );
     if (!user || !(await bcrypt.compare(password, user.password))) {
       return res.status(401).json({ message: 'Incorrect email or password' });
     }
+    if (!user.invite_code) user.invite_code = await assignMissingInviteCode(user.uuid);
     await startSession(req, res, user.uuid);
   } catch (error) {
     return handleSqlError(error, res);
@@ -91,26 +96,50 @@ router.post('/login', async (req, res): Promise<any> => {
   res.status(201).json({ message: 'Logged in successfully', data: { user: publicUser(user) } });
 });
 
-router.post('/signup', async (req, res): Promise<any> => {
-  const { email, password } = parseBody(signupBodySchema, req);
+const INVALID_INVITE = "That invite code isn't valid";
 
-  const hashedPassword = await bcrypt.hash(password, 10);
+router.post('/signup', async (req, res): Promise<any> => {
+  const { email, password, inviteCode } = parseBody(signupBodySchema, req);
+
   let user: UserRow | undefined;
   try {
-    await pool.query<ResultSetHeader>('INSERT INTO users (email, password) VALUES (?, ?)', [email, hashedPassword]);
+    const inviterUuid = await findInviterUuid(inviteCode);
+    if (!inviterUuid) throw new ValidationError(INVALID_INVITE, { inviteCode: INVALID_INVITE });
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    await withFreshInviteCode((code) => pool.query<ResultSetHeader>(
+      'INSERT INTO users (email, password, invite_code, invited_by) VALUES (?, ?, ?, UUID_TO_BIN(?))',
+      [email, hashedPassword, code, inviterUuid],
+    ));
     const [[row]] = await pool.query<UserRow[]>(
-      'SELECT BIN_TO_UUID(user_uuid) AS uuid, email FROM users WHERE email = ?',
+      `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code
+       FROM users WHERE email = ?`,
       [email],
     );
     user = row;
     await startSession(req, res, user.uuid);
   } catch (error) {
+    if (error instanceof ValidationError) throw error;
+    // The inviter deleted their account between the lookup and the insert.
+    if ((error as { code?: string })?.code === 'ER_NO_REFERENCED_ROW_2') {
+      throw new ValidationError(INVALID_INVITE, { inviteCode: INVALID_INVITE });
+    }
     return handleSqlError(error, res, {
       [DUPLICATE_ERROR]: [409, `User with email ${email} already exists`],
     });
   }
 
-  res.status(201).json({ message: 'User successfully created', data: { user: { uuid: user.uuid, email: user.email } } });
+  res.status(201).json({ message: 'User successfully created', data: { user: publicUser(user) } });
+});
+
+// Issues a new code and kills the old one; signing up with the old code fails from then on.
+router.post('/invite-code/regenerate', authenticateSession, async (req, res): Promise<any> => {
+  try {
+    const inviteCode = await regenerateInviteCode(res.locals.user.uuid);
+    return res.status(200).json({ message: 'Invite code regenerated', data: { inviteCode } });
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
 });
 
 // Ends only the session whose cookie this request carries. Idempotent, so a dead cookie can still sign out.

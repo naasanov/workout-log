@@ -24,8 +24,9 @@ export interface DailyUsageStats extends UsagePeriodStats {
 }
 
 export interface UserUsageBreakdown extends UsagePeriodStats {
+  /** DELETED_USER_UUID (shared/pure/deletedUser.ts) for the bucket of deleted accounts' usage. */
   userUuid: string;
-  /** Null when the user row has no email on file (e.g. a deleted account). */
+  /** Null when the user row has no email on file, which includes the deleted-accounts bucket. */
   email: string | null;
 }
 

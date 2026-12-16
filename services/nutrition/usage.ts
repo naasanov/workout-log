@@ -3,6 +3,7 @@
 import { RowDataPacket } from 'mysql2';
 import { parseISO } from 'date-fns';
 import pool from '../../database';
+import { DELETED_USER_UUID } from '../../shared/pure/deletedUser';
 import type {
   UsagePeriodStats,
   DailyUsageStats,
@@ -233,8 +234,10 @@ export async function getUsageReport(
 ): Promise<UsageAggregate> {
   const narrowByUser = onlyThisUser && userUuid;
   const { fromValue, toValue, toOperator } = resolveRange(from, to);
-  const userFilter = userUuid ? 'AND user_uuid = UUID_TO_BIN(?)' : '';
-  const rangeParams = userUuid ? [fromValue, toValue, userUuid] : [fromValue, toValue];
+  // The deleted-user bucket stands for rows with a NULL user_uuid.
+  const filterDeleted = userUuid === DELETED_USER_UUID;
+  const userFilter = !userUuid ? '' : filterDeleted ? 'AND user_uuid IS NULL' : 'AND user_uuid = UUID_TO_BIN(?)';
+  const rangeParams = userUuid && !filterDeleted ? [fromValue, toValue, userUuid] : [fromValue, toValue];
 
   const [totalsRows] = await pool.query<RowDataPacket[]>(
     `SELECT${USAGE_STATS_SELECT}
@@ -256,14 +259,14 @@ export async function getUsageReport(
   );
 
   // LEFT JOIN so a user with no matching `users` row (or a null email) still
-  // surfaces as its own breakdown row instead of being dropped from the list.
+  // surfaces as its own breakdown row; rows of deleted accounts group under DELETED_USER_UUID.
   const [byUserRows] = await pool.query<RowDataPacket[]>(
     `SELECT
-       BIN_TO_UUID(ai_usage.user_uuid) AS userUuid,
+       COALESCE(BIN_TO_UUID(ai_usage.user_uuid), '${DELETED_USER_UUID}') AS userUuid,
        users.email AS email,${USAGE_STATS_SELECT}
      FROM ai_usage
      LEFT JOIN users ON users.user_uuid = ai_usage.user_uuid
-     WHERE created_at >= ? AND created_at ${toOperator} ? ${narrowByUser ? 'AND ai_usage.user_uuid = UUID_TO_BIN(?)' : ''}
+     WHERE ai_usage.created_at >= ? AND ai_usage.created_at ${toOperator} ? ${narrowByUser ? 'AND ai_usage.user_uuid = UUID_TO_BIN(?)' : ''}
      GROUP BY ai_usage.user_uuid, users.email
      ORDER BY costUsd DESC`,
     narrowByUser ? [fromValue, toValue, userUuid] : [fromValue, toValue],
@@ -297,7 +300,7 @@ export async function getDailyUserCosts(from: string, to: string): Promise<Daily
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT
        DATE_FORMAT(created_at, '%Y-%m-%d') AS day,
-       BIN_TO_UUID(user_uuid) AS userUuid,
+       COALESCE(BIN_TO_UUID(user_uuid), '${DELETED_USER_UUID}') AS userUuid,
        COALESCE(SUM(cost_usd), 0) AS costUsd
      FROM ai_usage
      WHERE created_at >= ? AND created_at ${toOperator} ?

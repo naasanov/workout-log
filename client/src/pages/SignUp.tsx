@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useUser } from "../context/UserProvider";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Header from "../components/Header";
 import styles from "../styles/Authentication.module.scss";
 import { signup } from "../api/authApi";
@@ -15,6 +15,9 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [emailMessage, setEmailMessage] = useState<string | null>(null);
   const [pwdMessage, setPwdMessage] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [inviteCode, setInviteCode] = useState(searchParams.get("invite") ?? "");
+  const [inviteMessage, setInviteMessage] = useState<string | null>(null);
   const [message, setMessage] = useState("")
   const { setUser } = useUser();
   const navigate = useNavigate();
@@ -26,7 +29,10 @@ function SignIn() {
     if (password.trim() !== "") {
       setPwdMessage(null);
     }
-  }, [email, password])
+    if (inviteCode.trim() !== "") {
+      setInviteMessage(null);
+    }
+  }, [email, password, inviteCode])
 
   const validateEmail = () => {
     if (email.trim() === "") {
@@ -80,18 +86,23 @@ function SignIn() {
 
     const emailValid = validateEmail();
     const passwordValid = validatePassword();
-    if (!emailValid || !passwordValid) {
+    const inviteValid = inviteCode.trim() !== "";
+    if (!inviteValid) setInviteMessage("Please enter an invite code");
+    if (!emailValid || !passwordValid || !inviteValid) {
       return;
     }
 
     let res;
     try {
-      await signup(email, password);
+      await signup(email, password, inviteCode.trim());
       res = await clientApi.get('/users')
     }
     catch (error) {
       if (isAxiosError(error) && error.response?.status === 409) {
         return setMessage('Account with this email already exists')
+      }
+      if (isAxiosError(error) && error.response?.status === 400 && error.response.data?.fieldErrors?.inviteCode) {
+        return setInviteMessage(error.response.data.fieldErrors.inviteCode);
       }
       else {
         return setMessage("Internal Server Error");
@@ -142,6 +153,20 @@ function SignIn() {
                 autoComplete="new-password"
               />
               {pwdMessage && <span>{pwdMessage}</span>}
+            </div>
+            <div className={styles.input}>
+              <label htmlFor="inviteCode">Invite code</label>
+              <input
+                className={inviteMessage ? styles.error : undefined}
+                value={inviteCode}
+                onChange={e => setInviteCode(e.target.value)}
+                type="text"
+                id="inviteCode"
+                name="inviteCode"
+                autoComplete="off"
+                autoCapitalize="characters"
+              />
+              {inviteMessage && <span>{inviteMessage}</span>}
             </div>
             <div className={styles.message}>
               <span>{message}</span>

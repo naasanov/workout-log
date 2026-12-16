@@ -6,6 +6,7 @@ import { useAdminUsageReport } from './api';
 import { computeRange, DEFAULT_RANGE_DAYS } from './range';
 import { formatUsd, formatCompactNumber, formatPercent, formatAverage } from './format';
 import type { UserUsageBreakdown } from './types';
+import { DELETED_USER_UUID } from '../../../../shared/pure/deletedUser.ts';
 import styles from '../../styles/AdminUsageDashboard.module.scss';
 
 interface RangeDef {
@@ -50,6 +51,7 @@ function shortUuid(uuid: string): string {
 }
 
 function userLabel(row: UserUsageBreakdown): string {
+  if (row.userUuid === DELETED_USER_UUID) return 'Deleted users';
   return row.email ?? shortUuid(row.userUuid);
 }
 

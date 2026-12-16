@@ -1,0 +1,257 @@
+import type { RowDataPacket } from 'mysql2';
+import pool from '../../database';
+import { formatInviteCode } from './inviteCodes';
+
+const byUser = 'user_uuid = UUID_TO_BIN(?)';
+
+/**
+ * Erases everything a user owns in one transaction. Tables with an ON DELETE CASCADE chain from
+ * users (sections tree, habits, sessions, tokens, tab_preferences) go with the final users delete;
+ * the rest have no foreign key and are deleted explicitly. AI usage rows are kept with a NULL user.
+ */
+export async function deleteAccount(uuid: string): Promise<void> {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(
+      `DELETE i FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${byUser}`,
+      [uuid],
+    );
+    await conn.query(`DELETE FROM food_entries WHERE ${byUser}`, [uuid]);
+    await conn.query(
+      `DELETE i FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${byUser}`,
+      [uuid],
+    );
+    await conn.query(
+      `DELETE s FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${byUser}`,
+      [uuid],
+    );
+    await conn.query(`DELETE FROM custom_foods WHERE ${byUser}`, [uuid]);
+    await conn.query(
+      `DELETE a FROM feedback_attachments a JOIN feedback f ON f.id = a.feedback_id WHERE f.${byUser}`,
+      [uuid],
+    );
+    for (const table of [
+      'feedback', 'nutrition_goals', 'habit_tallies', 'chat_messages', 'proposal_resolutions',
+      'conversations', 'body_weight', 'api_keys',
+    ]) {
+      await conn.query(`DELETE FROM ${table} WHERE ${byUser}`, [uuid]);
+    }
+    await conn.query(`UPDATE ai_usage SET user_uuid = NULL WHERE ${byUser}`, [uuid]);
+    await conn.query(`DELETE FROM users WHERE ${byUser}`, [uuid]);
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+async function rows(sql: string, uuid: string): Promise<RowDataPacket[]> {
+  const [result] = await pool.query<RowDataPacket[]>(sql, [uuid]);
+  return result;
+}
+
+/** Everything the user owns, grouped by area. Never includes hashes, tokens or other users' rows. */
+export async function buildExport(uuid: string) {
+  const [user] = await rows(
+    `SELECT email, created_at AS createdAt, time_zone AS timeZone, body_weight_unit AS bodyWeightUnit,
+            lift_unit AS liftUnit, agent_instructions AS agentInstructions, invite_code AS inviteCode,
+            unc_dining_enabled AS uncDiningEnabled
+     FROM users WHERE ${byUser}`,
+    uuid,
+  );
+  const [tabs] = await rows(
+    `SELECT enabled_tabs AS enabledTabs, known_tabs AS knownTabs FROM tab_preferences WHERE ${byUser}`,
+    uuid,
+  );
+
+  const sections = await rows(
+    `SELECT section_id AS sectionId, label, is_open AS isOpen FROM sections WHERE ${byUser} ORDER BY section_id`,
+    uuid,
+  );
+  const movements = await rows(
+    `SELECT m.movement_id AS movementId, m.section_id AS sectionId, m.label
+     FROM movements m JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY m.movement_id`,
+    uuid,
+  );
+  const variations = await rows(
+    `SELECT v.variation_id AS variationId, v.movement_id AS movementId, v.label, v.weight, v.reps, v.date, v.notes
+     FROM variations v JOIN movements m ON m.movement_id = v.movement_id
+     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY v.variation_id`,
+    uuid,
+  );
+  const history = await rows(
+    `SELECT h.variation_id AS variationId, h.weight, h.reps, h.date
+     FROM variation_history h JOIN variations v ON v.variation_id = h.variation_id
+     JOIN movements m ON m.movement_id = v.movement_id
+     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY h.history_id`,
+    uuid,
+  );
+  const historyByVariation = new Map<number, RowDataPacket[]>();
+  for (const { variationId, ...entry } of history) {
+    if (!historyByVariation.has(variationId)) historyByVariation.set(variationId, []);
+    historyByVariation.get(variationId)!.push(entry as RowDataPacket);
+  }
+  const variationsByMovement = new Map<number, unknown[]>();
+  for (const { movementId, ...v } of variations) {
+    if (!variationsByMovement.has(movementId)) variationsByMovement.set(movementId, []);
+    variationsByMovement.get(movementId)!.push({ ...v, history: historyByVariation.get(v.variationId) ?? [] });
+  }
+  const movementsBySection = new Map<number, unknown[]>();
+  for (const { sectionId, ...m } of movements) {
+    if (!movementsBySection.has(sectionId)) movementsBySection.set(sectionId, []);
+    movementsBySection.get(sectionId)!.push({ ...m, variations: variationsByMovement.get(m.movementId) ?? [] });
+  }
+  const workouts = sections.map(({ sectionId, ...s }) => ({ ...s, movements: movementsBySection.get(sectionId) ?? [] }));
+
+  const bodyWeight = await rows(`SELECT weight, date FROM body_weight WHERE ${byUser} ORDER BY date, id`, uuid);
+
+  const entries = await rows(
+    `SELECT id, DATE_FORMAT(date, '%Y-%m-%d') AS date, logged_at AS loggedAt, meal, name, source, calories,
+            protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG, sugar_g AS sugarG,
+            sodium_mg AS sodiumMg, barcode, from_custom_food_id AS fromCustomFoodId
+     FROM food_entries WHERE ${byUser} ORDER BY date, id`,
+    uuid,
+  );
+  const ingredientColumns = `i.name, i.grams, i.source, i.source_ref AS sourceRef, i.calories,
+            i.protein_g AS proteinG, i.carbs_g AS carbsG, i.fat_g AS fatG, i.fiber_g AS fiberG,
+            i.sugar_g AS sugarG, i.sodium_mg AS sodiumMg, i.serving_qty AS servingQty,
+            i.serving_label AS servingLabel`;
+  const entryIngredients = await rows(
+    `SELECT i.entry_id AS parentId, ${ingredientColumns}
+     FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${byUser} ORDER BY i.id`,
+    uuid,
+  );
+  const foods = await rows(
+    `SELECT id, kind, status, name, notes, total_grams AS totalGrams, calories, protein_g AS proteinG,
+            carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG, sugar_g AS sugarG, sodium_mg AS sodiumMg,
+            created_at AS createdAt, updated_at AS updatedAt
+     FROM custom_foods WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+  const foodIngredients = await rows(
+    `SELECT i.custom_food_id AS parentId, ${ingredientColumns}
+     FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${byUser} ORDER BY i.id`,
+    uuid,
+  );
+  const servings = await rows(
+    `SELECT s.custom_food_id AS parentId, s.label, s.def_type AS defType, s.def_value AS defValue, s.grams,
+            s.sort_order AS sortOrder
+     FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${byUser} ORDER BY s.sort_order, s.id`,
+    uuid,
+  );
+  const [goals] = await rows(
+    `SELECT calories, protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG
+     FROM nutrition_goals WHERE ${byUser}`,
+    uuid,
+  );
+
+  const habits = await rows(
+    `SELECT name, ordering, ignore_empty_days AS ignoreEmptyDays, created_at AS createdAt
+     FROM habits WHERE ${byUser} ORDER BY ordering, id`,
+    uuid,
+  );
+  const habitTallies = await rows(
+    `SELECT habit_name AS habitName, DATE_FORMAT(date, '%Y-%m-%d') AS date, count,
+            range_start AS rangeStart, range_end AS rangeEnd
+     FROM habit_tallies WHERE ${byUser} ORDER BY date, id`,
+    uuid,
+  );
+
+  const conversations = await rows(
+    `SELECT id, title, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt
+     FROM conversations WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+  const messages = await rows(
+    `SELECT conversation_id AS conversationId, DATE_FORMAT(date, '%Y-%m-%d') AS date, message_id AS messageId,
+            role, parts, interrupted, created_at AS createdAt
+     FROM chat_messages WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+  const resolutions = await rows(
+    `SELECT conversation_id AS conversationId, tool_call_id AS toolCallId, kind, status,
+            display_name AS displayName, result, created_at AS createdAt
+     FROM proposal_resolutions WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+
+  const feedback = await rows(
+    `SELECT id, category, tool, message, issue_number AS issueNumber, created_at AS createdAt
+     FROM feedback WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+  const attachments = await rows(
+    `SELECT a.feedback_id AS feedbackId, a.mime_type AS mimeType, a.created_at AS createdAt
+     FROM feedback_attachments a JOIN feedback f ON f.id = a.feedback_id WHERE f.${byUser} ORDER BY a.id`,
+    uuid,
+  );
+  const apiKeys = await rows(
+    `SELECT label, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys WHERE ${byUser} ORDER BY id`,
+    uuid,
+  );
+
+  const groupBy = (items: RowDataPacket[], key: string) => {
+    const map = new Map<unknown, RowDataPacket[]>();
+    for (const item of items) {
+      const { [key]: k, ...rest } = item;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k)!.push(rest as RowDataPacket);
+    }
+    return map;
+  };
+  const ingredientsByEntry = groupBy(entryIngredients, 'parentId');
+  const ingredientsByFood = groupBy(foodIngredients, 'parentId');
+  const servingsByFood = groupBy(servings, 'parentId');
+  const messagesByConversation = groupBy(messages.map((m) => ({ ...m, parts: parseJson(m.parts) })), 'conversationId');
+  const resolutionsByConversation = groupBy(resolutions.map((r) => ({ ...r, result: parseJson(r.result) })), 'conversationId');
+  const attachmentsByFeedback = groupBy(attachments, 'feedbackId');
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    account: {
+      email: user?.email ?? null,
+      createdAt: user?.createdAt ?? null,
+      inviteCode: user?.inviteCode ? formatInviteCode(user.inviteCode) : null,
+      settings: {
+        timeZone: user?.timeZone ?? null,
+        bodyWeightUnit: user?.bodyWeightUnit,
+        liftUnit: user?.liftUnit,
+        agentInstructions: user?.agentInstructions ?? null,
+        uncDiningEnabled: Boolean(user?.uncDiningEnabled),
+        tabPreferences: tabs ? { enabledTabs: tabs.enabledTabs, knownTabs: tabs.knownTabs } : null,
+      },
+    },
+    workouts,
+    bodyWeight,
+    nutrition: {
+      goals: goals ?? null,
+      entries: entries.map(({ id, ...e }) => ({ ...e, ingredients: ingredientsByEntry.get(id) ?? [] })),
+      customFoods: foods.map(({ id, ...f }) => ({
+        ...f,
+        ingredients: ingredientsByFood.get(id) ?? [],
+        servings: servingsByFood.get(id) ?? [],
+      })),
+    },
+    habits: { habits, tallies: habitTallies },
+    conversations: conversations.map(({ id, ...c }) => ({
+      ...c,
+      messages: messagesByConversation.get(id) ?? [],
+      proposalResolutions: resolutionsByConversation.get(id) ?? [],
+    })),
+    feedback: feedback.map(({ id, ...f }) => ({ ...f, attachments: attachmentsByFeedback.get(id) ?? [] })),
+    apiKeys,
+  };
+}
+
+function parseJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
