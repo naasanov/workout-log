@@ -28,7 +28,10 @@ Secrets never go into chat. On the laptop, run `factory secret set NAME` for eac
    - **Audience > Publishing status**: click **Publish app** to move it to **In production**. These scopes need no Google verification.
 4. Create the OAuth client: **Clients** > **Create client** > type **Web application**, name `Peak web`.
    - Authorized JavaScript origins: `https://peakhq.me`, `https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com`, `http://localhost:3001`
-   - Authorized redirect URIs: the orchestrator gives you the exact list when 2.1 reaches Google sign-in.
+   - Authorized redirect URIs:
+     - `https://peakhq.me/api/auth/google/callback`
+     - `https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com/api/auth/google/callback`
+     - `http://localhost:3000/api/auth/google/callback`
    - Click **Create**.
 5. On the laptop, run `factory secret set GOOGLE_CLIENT_ID` and `factory secret set GOOGLE_CLIENT_SECRET` with the two values shown.
 6. Tell the orchestrator it's done.
