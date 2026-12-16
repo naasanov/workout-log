@@ -103,6 +103,20 @@ test('maintenance jobs', async (t) => {
     assert.deepEqual(left, ['live-token']);
   });
 
+  await t.test('purgeExpiredSessions deletes only sessions past expires_at', async () => {
+    const user = await db.createTestUser();
+    await pool.query('DELETE FROM sessions');
+    await pool.query(
+      'INSERT INTO sessions (user_uuid, token_hash, expires_at) VALUES (UUID_TO_BIN(?), ?, ?), (UUID_TO_BIN(?), ?, ?)',
+      [user.uuid, 'expired-hash', datetimeOffset(0, -1), user.uuid, 'live-hash', datetimeOffset(0, 1)],
+    );
+
+    const result = await jobs.purgeExpiredSessions(pool, NOW);
+    assert.deepEqual(result, { sessions: 1 });
+    const left = (await pool.query('SELECT token_hash FROM sessions'))[0].map((r) => r.token_hash);
+    assert.deepEqual(left, ['live-hash']);
+  });
+
   await t.test('redactChatImages redacts images in rows older than the cutoff and keeps recent ones', async () => {
     const user = await db.createTestUser();
     const id = await conversation(user, { archivedAt: null, expiresAt: null });
@@ -155,6 +169,7 @@ test('maintenance jobs', async (t) => {
     assert.deepEqual(outcomes.map((o) => [o.name, o.ok]), [
       ['deleteExpiredArchivedChats', false],
       ['purgeExpiredTokens', true],
+      ['purgeExpiredSessions', true],
       ['redactChatImages', true],
     ]);
     assert.equal(outcomes[0].error.message, 'boom');

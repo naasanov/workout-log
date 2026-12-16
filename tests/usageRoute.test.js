@@ -85,7 +85,7 @@ test('usage route', async (t) => {
   await t.test('GET /usage rejects an unauthenticated request', async () => {
     const { status, body } = await get(baseUrl, null, '/usage');
     assert.equal(status, 401);
-    assert.equal(body.message, 'Unauthorized: access token required');
+    assert.equal(body.message, 'Unauthorized: sign in required');
   });
 
   await t.test('GET /usage with OWNER_EMAIL unset treats everyone as a non-owner', async () => {

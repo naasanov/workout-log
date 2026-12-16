@@ -22,15 +22,11 @@ const DEFAULTS = {
 /**
  * Launches a throwaway browser already authenticated as the given user.
  *
- * Two auth mechanisms are in play and both are wired up here:
- *   - The browser gets the refresh-token cookie via storageState, so the
- *     React app's own bootstrap (GET /auth/logged-in on load) mints its
- *     access token normally: the real app works exactly as a user would see it.
- *   - `api` is a REST client for direct fixture seeding/cleanup, bypassing
- *     the UI. Routes require an `Authorization: Bearer <accessToken>` header
- *     (the cookie alone is NOT enough for these: see routes/auth.ts
- *     authenticateToken), so the login accessToken is attached to every
- *     call made through `api`.
+ * Auth is the httpOnly `peak_session` cookie from the login call, captured as
+ * storageState and shared by both handles:
+ *   - the browser, so the React app's bootstrap (GET /auth/logged-in) sees
+ *     a signed-in user exactly as a real visit would;
+ *   - `api`, a REST client for direct fixture seeding/cleanup that bypasses the UI.
  *
  * Pass `{ stack: true }` to also boot the dev stack (MySQL, server, vite)
  * via lib/stack.mjs instead of assuming one is already running; the
@@ -60,14 +56,10 @@ export async function launchAuthed(opts = {}) {
   if (!loginRes.ok()) {
     throw new Error(`login failed: ${loginRes.status()} ${await loginRes.text()}`);
   }
-  const { data: { accessToken } } = await loginRes.json();
   const storageState = await anon.storageState();
   await anon.dispose();
 
-  const api = await request.newContext({
-    baseURL: cfg.apiBase,
-    extraHTTPHeaders: { Authorization: `Bearer ${accessToken}` },
-  });
+  const api = await request.newContext({ baseURL: cfg.apiBase, storageState });
 
   // A freshly seeded dev user has no tools enabled, which renders every tab's
   // content inside a display:none container. Enable them all in that case.

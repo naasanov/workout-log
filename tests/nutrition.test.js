@@ -150,16 +150,16 @@ test('nutrition routes + store', async (t) => {
     const res = await fetch(`${baseUrl}/api/nutrition/goals`);
     assert.equal(res.status, 401);
     const body = await res.json();
-    assert.equal(body.message, 'Unauthorized: access token required');
+    assert.equal(body.message, 'Unauthorized: sign in required');
   });
 
-  await t.test('rejects a request with a garbage bearer token', async () => {
+  await t.test('rejects a request with a garbage session cookie', async () => {
     const res = await fetch(`${baseUrl}/api/nutrition/goals`, {
-      headers: { Authorization: 'Bearer not-a-real-token' },
+      headers: { Cookie: 'peak_session=not-a-real-token' },
     });
-    assert.equal(res.status, 403);
+    assert.equal(res.status, 401);
     const body = await res.json();
-    assert.equal(body.message, 'Forbidden access token');
+    assert.equal(body.message, 'Unauthorized: sign in required');
   });
 
   // ---- Entries CRUD ----

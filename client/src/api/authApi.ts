@@ -28,8 +28,6 @@ async function login(email: string, password: string): Promise<User> {
     email,
     password
   });
-  const { accessToken } = res.data.data;
-  sessionStorage.setItem("accessToken", accessToken);
   return res.data.data.user;
 }
 
@@ -38,21 +36,18 @@ async function signup(email: string, password: string): Promise<User> {
     email,
     password
   });
-  const { accessToken } = res.data.data;
-  sessionStorage.setItem("accessToken", accessToken);
   return res.data.data.user;
 }
 
 async function logout(): Promise<void> {
-  await authApi.delete(`/auth/logout`);
-  sessionStorage.removeItem("accessToken");
+  await authApi.post(`/auth/logout`);
 }
 
 // #312: only a 200 response is definitive. Axios throws for a 5xx or network
 // error, which callers should treat as transient and retry, not "signed out".
-async function isLoggedIn(): Promise<boolean> {
+async function currentUser(): Promise<User | null> {
   const res = await authApi.get('/auth/logged-in');
-  return res.data.data.signedIn;
+  return res.data.data.signedIn ? res.data.data.user : null;
 }
 
-export { login, signup, logout, isLoggedIn };
+export { login, signup, logout, currentUser };

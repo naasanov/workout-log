@@ -9,29 +9,6 @@ export { getTodayLocalDate } from '../../utils/localDate';
 
 export const VITE_API_URL = (import.meta as unknown as { env: Record<string, string> }).env.VITE_API_URL || '/api';
 
-// ---------------------------------------------------------------------------
-// Auth helper — mirrors clientApi.ts's interceptor logic. useChat's transport
-// needs a plain fetch-header function, not an axios instance.
-// ---------------------------------------------------------------------------
-export async function getAccessToken(): Promise<string> {
-  let token = sessionStorage.getItem('accessToken');
-  if (token) {
-    try {
-      const { exp } = JSON.parse(atob(token.split('.')[1]));
-      if (Date.now() < exp * 1000) return token;
-    } catch { /* invalid token — fall through */ }
-  }
-  const res = await fetch(`${VITE_API_URL}/auth/token`, {
-    method: 'POST',
-    credentials: 'include',
-  });
-  if (!res.ok) throw new Error('Token refresh failed');
-  const data = await res.json();
-  token = data.data.accessToken as string;
-  sessionStorage.setItem('accessToken', token);
-  return token;
-}
-
 export interface Conversation {
   id: number;
   title: string | null;

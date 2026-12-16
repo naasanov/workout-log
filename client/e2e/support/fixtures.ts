@@ -16,7 +16,7 @@ export interface FakeLlmStep {
   toolCalls?: Array<{ toolName: string; input: unknown }>;
 }
 
-/** Empties and reseeds the e2e schema. Refresh tokens are wiped too, so sign in again afterwards. */
+/** Empties and reseeds the e2e schema. Sessions are wiped too, so sign in again afterwards. */
 export function resetData(): void {
   execFileSync('node', ['scripts/e2eDb.js', '--reseed'], { cwd: REPO_ROOT, env: dbEnv(), stdio: 'pipe' });
 }

@@ -144,7 +144,7 @@ test('feedback attachment self-hosting', async (t) => {
     });
     assert.equal(postRes.status, 401);
     const postBody = await postRes.json();
-    assert.equal(postBody.message, 'Unauthorized: access token required');
+    assert.equal(postBody.message, 'Unauthorized: sign in required');
 
     const myIssuesRes = await fetch(`${baseUrl}/api/feedback/my-issues`);
     assert.equal(myIssuesRes.status, 401);

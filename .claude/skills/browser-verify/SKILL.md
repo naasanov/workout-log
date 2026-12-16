@@ -94,7 +94,7 @@ runs from either the main checkout or any worktree:
 - Builds the server env from the MAIN checkout's `.env` if present (a
   worktree has none of its own, but its secrets like `OPENAI_API_KEY` are
   still useful), then forces `DB_*`, `PORT`, `FRONTEND_URL` (CORS needs an
-  exact origin match), and `ACCESS_TOKEN_SECRET`/`REFRESH_TOKEN_SECRET`
+  exact origin match), and `REFRESH_TOKEN_SECRET`
   (falls back to `x`), then applies `opts.env` last.
 - Installs `node_modules` (server and `client/`) if missing, `pnpm run build`s
   the server unless `opts.build === false`, writes `client/.env.local`
@@ -120,7 +120,7 @@ If you need the stack up without a script driving it:
 ```
 docker compose up -d
 DB_HOST=127.0.0.1 DB_PORT=3307 DB_USERNAME=dev DB_PASSWORD=dev DB_NAME=workout_log pnpm run db:setup
-ACCESS_TOKEN_SECRET=x REFRESH_TOKEN_SECRET=x DB_PORT=3307 PORT=5055 \
+REFRESH_TOKEN_SECRET=x DB_PORT=3307 PORT=5055 \
   FRONTEND_URL=http://localhost:5056 node dist/index.js &
 echo "VITE_API_URL=http://localhost:5055/api" > client/.env.local
 (cd client && pnpm exec vite --port 5056 --strictPort &)
@@ -143,8 +143,8 @@ echo "VITE_API_URL=http://localhost:5055/api" > client/.env.local
   API server**: it resolves against the page's own origin, and vite answers
   unknown paths with `index.html`. This comes back `status: 200` with an
   empty body and looks like a pass against a server it never contacted.
-  Always assert API shape through the `api` request context (absolute +
-  bearer token); keep `page.evaluate` for DOM only.
+  Always assert API shape through the `api` request context (absolute URL,
+  session cookie); keep `page.evaluate` for DOM only.
 - **`page.waitForFunction()` was unreliable** in this setup on predicates
   `page.evaluate()` confirmed were already true. Use `lib/browser.mjs`'s
   `waitFor(page, predicate, opts)` instead: a manual evaluate-in-a-loop,

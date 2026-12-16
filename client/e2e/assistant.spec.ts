@@ -10,7 +10,8 @@ test('assistant streams a scripted reply', async ({ seededPage: page, scriptAssi
   await page.getByLabel('Chat message').fill('How is my bench press?');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 
-  await expect(page.getByText('Your bench press is up 15 lb. Keep going!')).toBeVisible();
+  // The first agent turn compiles the agent modules on a cold server, so allow longer.
+  await expect(page.getByText('Your bench press is up 15 lb. Keep going!')).toBeVisible({ timeout: 30_000 });
 });
 
 test('assistant runs a scripted tool call against the fake food database', async ({ seededPage: page, scriptAssistant }) => {
@@ -24,5 +25,5 @@ test('assistant runs a scripted tool call against the fake food database', async
   await page.getByLabel('Chat message').fill('How much protein is in chicken breast?');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 
-  await expect(page.getByText('Chicken breast, roasted has 31 g protein per 100 g.')).toBeVisible();
+  await expect(page.getByText('Chicken breast, roasted has 31 g protein per 100 g.')).toBeVisible({ timeout: 30_000 });
 });

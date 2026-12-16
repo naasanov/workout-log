@@ -14,7 +14,7 @@
 
 const path = require('path');
 const { execFileSync } = require('child_process');
-const jwt = require('jsonwebtoken');
+const { createHash, randomBytes } = require('crypto');
 const bcrypt = require('bcrypt');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -27,7 +27,6 @@ const TEST_DB_DEFAULTS = {
   DB_USERNAME: 'root',
   DB_PASSWORD: 'root',
   DB_NAME: 'workout_log_test',
-  ACCESS_TOKEN_SECRET: 'test-access-token-secret',
   REFRESH_TOKEN_SECRET: 'test-refresh-token-secret',
 };
 
@@ -156,15 +155,22 @@ async function resetDb() {
   await pool.query('SET FOREIGN_KEY_CHECKS = 1');
 }
 
-// Mirrors auth.ts's generateAccessToken (same secret env var, same payload
-// shape, same expiry) without importing it, since it isn't exported.
-function signAccessToken(uuid) {
-  applyTestEnv();
-  return jwt.sign({ uuid }, process.env.ACCESS_TOKEN_SECRET, { expiresIn: '15m' });
+// Inserts a login session straight into the sessions table and returns its raw token, so
+// route tests authenticate with the same cookie the real login sets.
+async function createTestSession(uuid, { userAgent = 'node-test' } = {}) {
+  const raw = randomBytes(32).toString('base64url');
+  const pool = getPool();
+  await pool.query(
+    `INSERT INTO sessions (user_uuid, token_hash, expires_at, user_agent)
+     VALUES (UUID_TO_BIN(?), ?, DATE_ADD(NOW(), INTERVAL 90 DAY), ?)`,
+    [uuid, createHash('sha256').update(raw).digest('hex'), userAgent],
+  );
+  return raw;
 }
 
 // Inserts a user directly (bypassing the signup route) and returns its uuid,
-// credentials, and a ready-to-use bearer token for route tests.
+// credentials, and a session: `token` is the raw session token and authHeader()
+// the Cookie header carrying it.
 async function createTestUser({ email, password = 'password123' } = {}) {
   const pool = getPool();
   const uniqueEmail = email ?? `test-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
@@ -175,13 +181,14 @@ async function createTestUser({ email, password = 'password123' } = {}) {
     'SELECT BIN_TO_UUID(user_uuid) as uuid FROM users WHERE email = ?',
     [uniqueEmail]
   );
+  const token = await createTestSession(row.uuid);
 
   return {
     uuid: row.uuid,
     email: uniqueEmail,
     password,
-    token: signAccessToken(row.uuid),
-    authHeader: () => ({ Authorization: `Bearer ${signAccessToken(row.uuid)}` }),
+    token,
+    authHeader: () => ({ Cookie: `peak_session=${token}` }),
   };
 }
 
@@ -218,7 +225,7 @@ module.exports = {
   setupTestDb,
   resetDb,
   createTestUser,
-  signAccessToken,
+  createTestSession,
   startTestServer,
   stopTestServer,
   closePool,

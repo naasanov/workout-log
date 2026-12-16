@@ -105,7 +105,7 @@ test('chat routes', async (t) => {
     ]) {
       const { status, body } = await call();
       assert.equal(status, 401);
-      assert.equal(body.message, 'Unauthorized: access token required');
+      assert.equal(body.message, 'Unauthorized: sign in required');
     }
   });
 

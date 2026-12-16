@@ -29,7 +29,7 @@ async function req(baseUrl, method, path, { apiKey, token, body, query } = {}) {
   const qs = query ? `?${new URLSearchParams(query).toString()}` : '';
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers['X-API-Key'] = apiKey;
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers['Cookie'] = `peak_session=${token}`;
 
   const res = await fetch(`${baseUrl}${BASE}${path}${qs}`, {
     method,
@@ -84,7 +84,7 @@ test('apiV1 routes', async (t) => {
   await t.test('POST /keys requires a JWT, not an API key', async () => {
     const { status, body } = await req(baseUrl, 'POST', '/keys', { body: { label: 'x' } });
     assert.equal(status, 401);
-    assert.equal(body.message, 'Unauthorized: access token required');
+    assert.equal(body.message, 'Unauthorized: sign in required');
   });
 
   await t.test('POST /keys creates a key; the raw key is only ever shown once', async () => {

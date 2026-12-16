@@ -14,6 +14,10 @@ DB tests need MySQL at `DB_HOST:DB_PORT` (default `127.0.0.1:3307`, root/root) a
 unreachable. `REQUIRE_TEST_DB=1` turns that skip into a failure; CI sets it so DB tests always run.
 Take your own schema when running beside someone else: `DB_NAME=workout_log_test_mine pnpm test`.
 
+Signing in is an httpOnly `peak_session` cookie backed by the `sessions` table. Route tests get one
+from `createTestUser()` in `scripts/testDb.js`: send `authHeader()` (a `Cookie` header) with each
+request, or call `createTestSession(uuid)` for a second device.
+
 ## External service fakes
 
 Every third-party call goes through the registry in `services/external/`. `external()` returns the
@@ -55,7 +59,7 @@ Fixtures (`client/e2e/support/fixtures.ts`):
 
 - `seededPage` / `emptyPage`: a page already signed in through the real `/api/auth/login`.
 - `scriptAssistant(steps)`: queue fake model answers; cleared before and after each test.
-- `resetData()`: reseed the database (also drops refresh tokens, so sign in again).
+- `resetData()`: reseed the database (also drops sessions, so sign in again).
 
 Everything shares one database and one assistant queue, so the suite runs on one worker. A spec that
 changes data should call `resetData()` in `beforeEach`/`afterAll` so later files see the seed.

@@ -53,12 +53,19 @@ async function deleteExpiredArchivedChats(pool, now) {
 /**
  * Deletes refresh tokens past their expires_at (routes/auth.ts rejects them already; a used
  * token slides its expiry forward, so this only removes abandoned ones). Feedback attachment
- * public tokens have no expiry and are kept. Task 2.1 adds its revocable-session purge here.
+ * public tokens have no expiry and are kept.
  */
 async function purgeExpiredTokens(pool, now) {
   const [result] = await pool.query('DELETE FROM tokens WHERE expires_at < COALESCE(?, NOW())', [cutoffParam(now)]);
   console.log(`[maintenance] tokens: deleted ${result.affectedRows} expired refresh tokens`);
   return { refreshTokens: result.affectedRows };
+}
+
+/** Deletes login sessions past their sliding expires_at (the auth middleware already rejects them). */
+async function purgeExpiredSessions(pool, now) {
+  const [result] = await pool.query('DELETE FROM sessions WHERE expires_at < COALESCE(?, NOW())', [cutoffParam(now)]);
+  console.log(`[maintenance] sessions: deleted ${result.affectedRows} expired sessions`);
+  return { sessions: result.affectedRows };
 }
 
 /** Redacts old chat images and tool payloads, then reclaims space (see redactOldChatImages.js). */
@@ -70,6 +77,7 @@ async function redactChatImages(pool, now) {
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
+  ['purgeExpiredSessions', purgeExpiredSessions],
   ['redactChatImages', redactChatImages],
 ];
 
@@ -108,4 +116,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, redactChatImages, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, redactChatImages, runAll, JOBS };

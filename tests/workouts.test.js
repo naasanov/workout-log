@@ -144,14 +144,14 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         const res = await fetch(`${baseUrl}${path}`);
         assert.equal(res.status, 401);
         const body = await res.json();
-        assert.equal(body.message, 'Unauthorized: access token required');
+        assert.equal(body.message, 'Unauthorized: sign in required');
       });
 
-      await t.test(`${name} router rejects a garbage bearer token`, async () => {
-        const res = await fetch(`${baseUrl}${path}`, { headers: { Authorization: 'Bearer not-a-real-token' } });
-        assert.equal(res.status, 403);
+      await t.test(`${name} router rejects a garbage session cookie`, async () => {
+        const res = await fetch(`${baseUrl}${path}`, { headers: { Cookie: 'peak_session=not-a-real-token' } });
+        assert.equal(res.status, 401);
         const body = await res.json();
-        assert.equal(body.message, 'Forbidden access token');
+        assert.equal(body.message, 'Unauthorized: sign in required');
       });
     }
   });
@@ -194,16 +194,6 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(status, 400);
         assert.equal(body.message, 'Label must not exceed 50 characters');
       });
-
-      await t.test('a malformed uuid claim in the token pins whatever status UUID_TO_BIN produces (current wart)', async () => {
-        // authenticateToken never validates the shape of the `uuid` JWT claim;
-        // it's whatever was signed. UUID_TO_BIN(<garbage>) is left to MySQL.
-        const badToken = db.signAccessToken('not-a-uuid');
-        const user = { authHeader: () => ({ Authorization: `Bearer ${badToken}` }) };
-        const { status, body } = await postSection(baseUrl, user, { label: 'x' });
-        assert.equal(status, 400);
-        assert.equal(body.message, 'Request parameter must be a 36 character, hyphen separated uuid');
-      });
     });
 
     await t.test('GET /user', async (t) => {
@@ -239,13 +229,13 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(bodyB.data.length, 2);
       });
 
-      await t.test('404s when the user backing the token no longer exists', async () => {
+      await t.test('401s when the user backing the session no longer exists (deleting a user cascades its sessions)', async () => {
         const user = await db.createTestUser();
         await pool.query('DELETE FROM users WHERE user_uuid = UUID_TO_BIN(?)', [user.uuid]);
 
         const { status, body } = await getUserSections(baseUrl, user);
-        assert.equal(status, 404);
-        assert.equal(body.message, `User with id ${user.uuid} does not exist`);
+        assert.equal(status, 401);
+        assert.equal(body.message, 'Unauthorized: sign in required');
       });
     });
 

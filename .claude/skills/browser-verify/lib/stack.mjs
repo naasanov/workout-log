@@ -176,7 +176,6 @@ async function buildServerEnv({ mainCheckout, serverPort, clientPort, opts }) {
     PORT: String(serverPort),
     FRONTEND_URL: `http://localhost:${clientPort}`,
   };
-  env.ACCESS_TOKEN_SECRET = env.ACCESS_TOKEN_SECRET || 'x';
   env.REFRESH_TOKEN_SECRET = env.REFRESH_TOKEN_SECRET || 'x';
   Object.assign(env, opts.env ?? {});
   for (const key of opts.unsetEnv ?? []) delete env[key];

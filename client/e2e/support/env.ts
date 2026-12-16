@@ -11,7 +11,7 @@ export const REPO_ROOT = path.resolve(CLIENT_DIR, '..');
 export const SERVER_PORT = Number(process.env.E2E_SERVER_PORT ?? 4317);
 export const CLIENT_PORT = Number(process.env.E2E_CLIENT_PORT ?? 3317);
 
-// localhost (not 127.0.0.1) on both: the refresh cookie is shared across ports of one host.
+// localhost (not 127.0.0.1) on both: the session cookie is shared across ports of one host.
 export const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 export const CLIENT_URL = `http://localhost:${CLIENT_PORT}`;
 
@@ -24,7 +24,7 @@ export const FAKE_LLM_SCRIPT_FILE = path.join(CLIENT_DIR, 'test-results', 'fake-
 export const SEEDED_USER = { email: 'e2e-seeded@example.com', password: 'e2e-password-1' };
 export const EMPTY_USER = { email: 'e2e-empty@example.com', password: 'e2e-password-1' };
 
-/** Process env for anything that touches the e2e database: DB_* defaults plus JWT secrets. */
+/** Process env for anything that touches the e2e database: DB_* defaults plus the legacy refresh secret. */
 export function dbEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   // A leaked production URL would take precedence over DB_* in database.ts.
@@ -34,7 +34,6 @@ export function dbEnv(): NodeJS.ProcessEnv {
   env.DB_USERNAME ??= 'root';
   env.DB_PASSWORD ??= 'root';
   env.DB_NAME = E2E_DB_NAME;
-  env.ACCESS_TOKEN_SECRET ??= 'e2e-access-token-secret';
   env.REFRESH_TOKEN_SECRET ??= 'e2e-refresh-token-secret';
   return env;
 }

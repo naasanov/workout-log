@@ -54,7 +54,6 @@ import { useAutoGrow } from './useAutoGrow';
 import { useMessageQueue, mergeQueued } from './useMessageQueue';
 import {
   VITE_API_URL,
-  getAccessToken,
   fetchActiveConversation,
   startNewConversation,
   fetchResolutions,
@@ -339,10 +338,6 @@ const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function AgentChat
     transport: new DefaultChatTransport({
       api: `${VITE_API_URL}/chat`,
       credentials: 'include',
-      headers: async () => {
-        const token = await getAccessToken();
-        return { Authorization: `Bearer ${token}` };
-      },
     }),
     messages: initialMessages,
   });

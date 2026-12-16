@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+// Same rules the sign-up form enforces client-side. bcrypt ignores bytes past 72.
+export const newPasswordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(72, 'Password must be at most 72 characters')
+  .regex(/[A-Z]/, 'Password must include an uppercase letter')
+  .regex(/[a-z]/, 'Password must include a lowercase letter')
+  .regex(/\d/, 'Password must include a number')
+  .regex(/[^\w\s]/, 'Password must include a symbol');
+
+export const loginBodySchema = z.object({
+  email: z.string().min(1, 'Email is required'),
+  password: z.string().min(1, 'Password is required'),
+});
+
+export const signupBodySchema = z.object({
+  email: z.string().trim().min(1, 'Email is required').email('Enter a valid email address'),
+  password: newPasswordSchema,
+});
+
+export const changePasswordBodySchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: newPasswordSchema,
+});
