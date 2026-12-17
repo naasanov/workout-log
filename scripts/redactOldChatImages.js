@@ -108,25 +108,16 @@
 // gives a true, hour-precision age.
 //
 // Run manually with: node scripts/redactOldChatImages.js
-// (Same connection convention as scripts/migrate.js: JAWSDB_URL if set,
-// otherwise discrete DB_HOST/DB_PORT/DB_USERNAME/DB_PASSWORD/DB_NAME env
-// vars, matching database.ts.)
+// (Connection config comes from scripts/dbConfig.js, shared with database.ts and
+// scripts/migrate.js: JAWSDB_URL if defined, otherwise the DB_* env vars.)
 'use strict';
 
 const mysql = require('mysql2/promise');
+const { getConnectionConfig } = require('./dbConfig');
 const { redactParts, trimToolPayloads, isInsertPrivilegeError } = require('./chatImageRedaction');
 
 async function connect() {
-  if (process.env.JAWSDB_URL) {
-    return mysql.createPool(process.env.JAWSDB_URL);
-  }
-  return mysql.createPool({
-    host: process.env.DB_HOST,
-    port: process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 3306,
-    user: process.env.DB_USERNAME,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-  });
+  return mysql.createPool(getConnectionConfig());
 }
 
 /** Parse a positive-integer env var, falling back to `fallback` if unset/invalid. */
