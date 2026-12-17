@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    date: '2026-12-17',
+    title: 'Log food Shortcut update',
+    items: [
+      { text: 'The Log food Shortcut must now send a "date" (YYYY-MM-DD) or a "timezone" (such as America/New_York), so meals land on your day instead of the server’s. A request with neither is rejected, so update your Shortcut. A single request can now log several foods at once', issues: [447] },
+    ],
+  },
+  {
     date: '2026-11-18',
     title: 'Nutrition entry fixes',
     items: [

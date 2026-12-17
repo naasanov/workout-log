@@ -194,63 +194,74 @@ export async function getEntry(userUuid: string, id: number): Promise<EntryRow |
   };
 }
 
+/** Insert one entry and its ingredients on an open connection; returns the new entry id. */
+async function insertEntry(conn: PoolConnection, userUuid: string, input: EntryInput): Promise<number> {
+  const totals = sumIngredientsFull(input.ingredients);
+  const [result] = await conn.query<ResultSetHeader>(
+    `INSERT INTO food_entries
+       (user_uuid, date, meal, name, source, calories, protein_g, carbs_g, fat_g,
+        fiber_g, sugar_g, sodium_mg, barcode, raw_llm_json, from_custom_food_id)
+     VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+    [
+      userUuid,
+      input.localDate,
+      input.meal,
+      input.name,
+      input.source,
+      totals.calories,
+      totals.protein_g,
+      totals.carbs_g,
+      totals.fat_g,
+      totals.fiber_g,
+      totals.sugar_g,
+      totals.sodium_mg,
+      input.barcode ?? null,
+      input.from_custom_food_id ?? null,
+    ],
+  );
+  const entryId = result.insertId;
+
+  if (input.ingredients.length > 0) {
+    const placeholders = input.ingredients.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const values: unknown[] = [];
+    for (const ing of input.ingredients) {
+      // why `?? null` on grams: a serving-basis row has grams === undefined
+      // (zod's .optional()) OR null; mysql2 errors (or silently mis-binds)
+      // on `undefined` params, so this must be coerced explicitly rather
+      // than passed through as-is.
+      values.push(entryId, ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
+        ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
+        ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
+        ing.serving_qty ?? null, ing.serving_label ?? null);
+    }
+    await conn.query(
+      `INSERT INTO food_entry_ingredients (entry_id, name, grams, source, source_ref, calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, serving_qty, serving_label)
+       VALUES ${placeholders}`,
+      values,
+    );
+  }
+
+  return entryId;
+}
+
 /** Insert entry + ingredients in one transaction; totals = sum of ingredients. */
 export async function createEntry(
   userUuid: string,
   input: EntryInput,
 ): Promise<{ id: number; totals: EntryRow }> {
-  const totals = sumIngredientsFull(input.ingredients);
-
-  const id = await withTransaction(async (conn) => {
-    const [result] = await conn.query<ResultSetHeader>(
-      `INSERT INTO food_entries
-         (user_uuid, date, meal, name, source, calories, protein_g, carbs_g, fat_g,
-          fiber_g, sugar_g, sodium_mg, barcode, raw_llm_json, from_custom_food_id)
-       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-      [
-        userUuid,
-        input.localDate,
-        input.meal,
-        input.name,
-        input.source,
-        totals.calories,
-        totals.protein_g,
-        totals.carbs_g,
-        totals.fat_g,
-        totals.fiber_g,
-        totals.sugar_g,
-        totals.sodium_mg,
-        input.barcode ?? null,
-        input.from_custom_food_id ?? null,
-      ],
-    );
-    const entryId = result.insertId;
-
-    if (input.ingredients.length > 0) {
-      const placeholders = input.ingredients.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
-      const values: unknown[] = [];
-      for (const ing of input.ingredients) {
-        // why `?? null` on grams: a serving-basis row has grams === undefined
-        // (zod's .optional()) OR null; mysql2 errors (or silently mis-binds)
-        // on `undefined` params, so this must be coerced explicitly rather
-        // than passed through as-is.
-        values.push(entryId, ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
-          ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
-          ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
-          ing.serving_qty ?? null, ing.serving_label ?? null);
-      }
-      await conn.query(
-        `INSERT INTO food_entry_ingredients (entry_id, name, grams, source, source_ref, calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, serving_qty, serving_label)
-         VALUES ${placeholders}`,
-        values,
-      );
-    }
-
-    return entryId;
-  });
+  const id = await withTransaction((conn) => insertEntry(conn, userUuid, input));
 
   const entry = await getEntry(userUuid, id);
   return { id, totals: entry! };
+}
+
+/** Insert several entries in ONE transaction (all or none); returns their ids in input order. */
+export async function createEntries(userUuid: string, inputs: EntryInput[]): Promise<number[]> {
+  return withTransaction(async (conn) => {
+    const ids: number[] = [];
+    for (const input of inputs) ids.push(await insertEntry(conn, userUuid, input));
+    return ids;
+  });
 }
 
 /** Replace an entry's fields + ingredient rows (delete children + reinsert) in a txn. Null if not found. */

@@ -100,7 +100,7 @@ ${summariseEntries(recentEntries)}`;
   }
 
   if (autoConfirm) {
-    block += '\n\nIMPORTANT: This is an automated API call. Do NOT ask any follow-up questions. Do NOT ask for confirmation. Log the food entry immediately based on the prompt provided. Use your best judgment on quantities and macros. Call propose_entry as soon as you have identified the food and estimated the portion.';
+    block += '\n\nIMPORTANT: This is an automated API call. Do NOT ask any follow-up questions. Do NOT ask for confirmation. Log the food immediately based on the prompt provided. Use your best judgment on quantities and macros. Cover every food the prompt names, using as many propose_entry calls as you need (one per meal or dish), and call propose_entry as soon as you have identified each food and estimated its portion.';
   }
 
   const denied = deniedProposalCount ?? 0;

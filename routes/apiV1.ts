@@ -592,17 +592,54 @@ router.post('/habits/:habitName/tally', async (req, res): Promise<any> => {
 // Nutrition entry via AI agent (no-confirmation, automated)
 // ---------------------------------------------------------------------------
 
+const MISSING_DAY_MESSAGE = 'Add "date" (YYYY-MM-DD) or "timezone" (e.g. America/New_York) to the request body.';
+
+/** True for a YYYY-MM-DD string that names a real calendar day. */
+function isRealDate(value: unknown): value is string {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [y, m, d] = value.split('-').map(Number);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+}
+
+/** The calendar date (YYYY-MM-DD) and 24h time (HH:mm) right now in an IANA zone, or null if the zone is unknown. */
+function nowInZone(timeZone: unknown): { date: string; time: string } | null {
+    if (typeof timeZone !== 'string' || !timeZone.trim()) return null;
+    try {
+        const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        }).formatToParts(new Date());
+        const get = (type: string) => parts.find((p) => p.type === type)!.value;
+        return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
+    } catch {
+        return null;
+    }
+}
+
 router.post('/nutrition/entry', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
-    const { prompt, image, date } = req.body as { prompt?: string; image?: string; date?: string };
+    const { prompt, image, date, timezone } = req.body as { prompt?: string; image?: string; date?: unknown; timezone?: unknown };
 
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
         return res.status(400).json({ message: 'prompt is required and must be a non-empty string' });
     }
 
-    const selectedDate = (date && /^\d{4}-\d{2}-\d{2}$/.test(date))
-        ? date
-        : new Date().toISOString().slice(0, 10);
+    // The caller must say which day this is: an explicit date, or a zone to derive it from.
+    if (date === undefined && timezone === undefined) {
+        return res.status(400).json({ message: MISSING_DAY_MESSAGE });
+    }
+    if (date !== undefined && !isRealDate(date)) {
+        return res.status(400).json({ message: '"date" must be a real calendar date in YYYY-MM-DD format.' });
+    }
+    const zoneNow = timezone !== undefined ? nowInZone(timezone) : null;
+    if (timezone !== undefined && !zoneNow) {
+        return res.status(400).json({ message: '"timezone" must be an IANA time zone name such as America/New_York.' });
+    }
+
+    const selectedDate = (date ?? zoneNow!.date) as string;
+    const today = zoneNow?.date ?? selectedDate;
+    const localTime = zoneNow?.time;
 
     // Build a single user message — include the image as a data URL part if provided
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -618,44 +655,65 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
     const messages = [{ role: 'user', parts }];
 
     const TIMEOUT_MS = 30_000;
-    let timedOut = false;
-    const timeoutHandle = setTimeout(() => { timedOut = true; }, TIMEOUT_MS);
+    let timeoutHandle: NodeJS.Timeout | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve('timeout'), TIMEOUT_MS);
+    });
 
     try {
         const result = await streamNutritionChat({
             userUuid: uuid,
             selectedDate,
+            today,
+            localTime,
             messages,
             effort: 'low',
             autoConfirm: true,
         });
 
-        // Consume the stream and collect all tool results to find propose_entry output
+        // Drain the whole stream, collecting every propose_entry output. The deadline
+        // is raced against each read so a stalled model cannot hold the request open.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let proposedEntry: any = null;
+        const proposals: any[] = [];
+        // True once the model is writing its closing reply after the last proposal.
+        let replying = false;
+        let timedOut = false;
+        const iterator = result.fullStream[Symbol.asyncIterator]();
 
-        for await (const part of result.fullStream) {
-            if (timedOut) break;
+        while (true) {
+            const next = await Promise.race([iterator.next(), timeout]);
+            if (next === 'timeout') {
+                timedOut = true;
+                void iterator.return?.(undefined);
+                break;
+            }
+            if (next.done) break;
+            const part = next.value;
             if (part.type === 'tool-result' && part.toolName === 'propose_entry') {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                proposedEntry = (part as any).output;
-                break;
+                proposals.push((part as any).output);
+                replying = false;
+            } else if (part.type === 'tool-call') {
+                replying = false;
+            } else if (part.type === 'text-delta' && proposals.length > 0) {
+                replying = true;
             }
         }
 
         clearTimeout(timeoutHandle);
 
-        if (timedOut) {
-            return res.status(500).json({ message: 'Agent timed out without proposing an entry' });
+        // A deadline hit during the closing reply is fine; one hit while proposals may still come saves nothing.
+        if (timedOut && !(proposals.length > 0 && replying)) {
+            return res.status(500).json({ message: 'Agent timed out before finishing its food entries; nothing was saved' });
         }
 
-        if (!proposedEntry) {
+        if (proposals.length === 0) {
             return res.status(500).json({ message: 'Agent did not produce a food entry' });
         }
 
-        // Convert ProposeEntryArgs → EntryInput: add localDate; ingredient mapping below
-        const entryInput: EntryInput = {
-            localDate: selectedDate,
+        // Convert ProposeEntryArgs → EntryInput: each entry lands on its own `date`, else the request's day
+        const entryInputs: EntryInput[] = proposals.map((proposedEntry) => ({
+            localDate: proposedEntry.date ?? selectedDate,
             meal: proposedEntry.meal,
             name: proposedEntry.name,
             source: proposedEntry.source ?? 'text',
@@ -668,6 +726,7 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             // a bug — the serving fields are what make that row meaningful, and both
             // bases must be carried through faithfully for the exactly-one-basis
             // validation to pass.
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             ingredients: (proposedEntry.ingredients as any[]).map((ing: any) => ({
                 name: ing.name,
                 grams: ing.grams ?? null,
@@ -683,13 +742,13 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
                 serving_qty: ing.serving_qty ?? null,
                 serving_label: ing.serving_label ?? null,
             })),
-        };
+        }));
 
-        const { id } = await nutritionStore.createEntry(uuid, entryInput);
+        const entryIds = await nutritionStore.createEntries(uuid, entryInputs);
 
         return res.status(200).json({
-            data: { entryId: id },
-            message: 'Food entry added successfully',
+            data: { entryId: entryIds[0], entryIds },
+            message: entryIds.length === 1 ? 'Food entry added successfully' : `${entryIds.length} food entries added successfully`,
         });
     } catch (error) {
         clearTimeout(timeoutHandle);
