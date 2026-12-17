@@ -674,13 +674,265 @@ test('apiV1 routes', async (t) => {
     assert.deepEqual(listB.body.data, []);
   });
 
-  // ── Nutrition entry (autonomous agent) ──────────────────────────────────
+  // ── Nutrition entry (autonomous agent, stubbed) ─────────────────────────
 
-  await t.test('POST /nutrition/entry -- skipped, needs a live OpenAI key', (t2) => {
-    // This endpoint drives streamNutritionChat (services/nutrition/agent.ts ->
-    // services/agent/streamChat) end to end with autoConfirm: true and no
-    // mocking seam for the model. Exercising it here would require a real
-    // OpenAI API key and network access, which this suite does not have.
-    t2.skip('POST /nutrition/entry requires a live OpenAI key to exercise the agent; not run in this suite.');
+  // The agent is replaced with a canned stream so no OpenAI key is needed. The
+  // route calls streamNutritionChat through the module object, so overwriting
+  // the export intercepts it and records the options it was given.
+  const agentModule = db.requireTs('services/nutrition/agent.ts');
+  const realStreamNutritionChat = agentModule.streamNutritionChat;
+  t.after(() => { agentModule.streamNutritionChat = realStreamNutritionChat; });
+
+  function proposal(name, extra = {}) {
+    return {
+      meal: 'lunch',
+      name,
+      source: 'text',
+      ingredients: [{ name, grams: 100, source: 'manual', calories: 200, protein_g: 10, carbs_g: 20, fat_g: 5 }],
+      ...extra,
+    };
+  }
+
+  const proposeParts = (output) => [
+    { type: 'tool-call', toolName: 'propose_entry' },
+    { type: 'tool-result', toolName: 'propose_entry', output },
+  ];
+  const finishParts = (finishReason = 'stop') => [
+    { type: 'finish-step', finishReason },
+    { type: 'finish', finishReason },
+  ];
+
+  // Stubs the agent with a stream built by makeStream(). Returns the list that
+  // collects the options the stub was called with.
+  function stubStream(makeStream) {
+    const calls = [];
+    agentModule.streamNutritionChat = async (options) => {
+      calls.push(options);
+      return { fullStream: makeStream() };
+    };
+    return calls;
+  }
+
+  // Emits each proposal as a propose_entry tool result, then closing reply text
+  // and the final stop finish the route requires before it saves anything.
+  function stubAgent(proposals, { replyText = true, tail = finishParts() } = {}) {
+    return stubStream(async function* () {
+      for (const output of proposals) yield* proposeParts(output);
+      if (replyText) yield { type: 'text-delta', text: 'Logged.' };
+      yield* tail;
+    });
+  }
+
+  // Emits `parts`, fires the route's 30s deadline via the mocked clock, then never yields again.
+  function stubHangingAgent(t2, parts) {
+    t2.mock.timers.enable({ apis: ['setTimeout'] });
+    return stubStream(async function* () {
+      yield* parts;
+      t2.mock.timers.tick(30_000);
+      await new Promise(() => {});
+    });
+  }
+
+  async function postEntry(body) {
+    const user = await db.createTestUser();
+    const apiKey = await mintApiKey(baseUrl, user);
+    const res = await req(baseUrl, 'POST', '/nutrition/entry', { apiKey, body });
+    return { ...res, user };
+  }
+
+  async function entriesFor(user) {
+    const [rows] = await db.getPool().query(
+      `SELECT id, DATE_FORMAT(date, '%Y-%m-%d') AS date, name FROM food_entries
+       WHERE user_uuid = UUID_TO_BIN(?) ORDER BY id`,
+      [user.uuid],
+    );
+    return rows;
+  }
+
+  await t.test('POST /nutrition/entry 400s when neither date nor timezone is sent, before calling the agent', async () => {
+    const calls = stubAgent([proposal('Apple')]);
+    const { status, body } = await postEntry({ prompt: 'an apple' });
+    assert.equal(status, 400);
+    assert.match(body.message, /"date".*"timezone"/);
+    assert.equal(calls.length, 0);
+  });
+
+  await t.test('POST /nutrition/entry 400s on an invalid date, naming the field', async () => {
+    for (const date of ['2026-02-30', '12/17/2026', '', 20261217, null]) {
+      const calls = stubAgent([proposal('Apple')]);
+      const { status, body } = await postEntry({ prompt: 'an apple', date, timezone: 'America/New_York' });
+      assert.equal(status, 400, `date ${JSON.stringify(date)}`);
+      assert.match(body.message, /"date"/);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  await t.test('POST /nutrition/entry 400s on an invalid timezone, naming the field', async () => {
+    for (const timezone of ['Mars/Olympus', '', 5, null]) {
+      const calls = stubAgent([proposal('Apple')]);
+      const { status, body } = await postEntry({ prompt: 'an apple', date: '2026-12-10', timezone });
+      assert.equal(status, 400, `timezone ${JSON.stringify(timezone)}`);
+      assert.match(body.message, /"timezone"/);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  await t.test('POST /nutrition/entry with only a date logs on that day and uses it as today', async () => {
+    const calls = stubAgent([proposal('Apple')]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 200);
+    assert.equal(calls[0].selectedDate, '2026-12-10');
+    assert.equal(calls[0].today, '2026-12-10');
+    assert.equal(calls[0].localTime, undefined);
+    const rows = await entriesFor(user);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].date, '2026-12-10');
+    assert.deepEqual(body.data, { entryId: rows[0].id, entryIds: [rows[0].id] });
+  });
+
+  await t.test('POST /nutrition/entry with only a timezone uses the zone\'s day, not the UTC day', async (t2) => {
+    // 02:30 UTC on the 17th is 21:30 on the 16th in New York.
+    t2.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T02:30:00Z') });
+    const calls = stubAgent([proposal('Apple')]);
+    const { status, user } = await postEntry({ prompt: 'an apple', timezone: 'America/New_York' });
+    t2.mock.timers.reset();
+    assert.equal(status, 200);
+    assert.equal(calls[0].selectedDate, '2026-12-16');
+    assert.equal(calls[0].today, '2026-12-16');
+    assert.equal(calls[0].localTime, '21:30');
+    const rows = await entriesFor(user);
+    assert.equal(rows[0].date, '2026-12-16');
+  });
+
+  await t.test('POST /nutrition/entry with both: date picks the day, timezone supplies today and local time', async (t2) => {
+    t2.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T02:30:00Z') });
+    const calls = stubAgent([proposal('Apple')]);
+    const { status, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10', timezone: 'America/New_York' });
+    t2.mock.timers.reset();
+    assert.equal(status, 200);
+    assert.equal(calls[0].selectedDate, '2026-12-10');
+    assert.equal(calls[0].today, '2026-12-16');
+    assert.equal(calls[0].localTime, '21:30');
+    const rows = await entriesFor(user);
+    assert.equal(rows[0].date, '2026-12-10');
+  });
+
+  await t.test('POST /nutrition/entry saves every proposal and returns all ids', async () => {
+    stubAgent([proposal('Apple'), proposal('Toast', { meal: 'breakfast' })]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 200);
+    const rows = await entriesFor(user);
+    assert.deepEqual(rows.map((r) => r.name), ['Apple', 'Toast']);
+    assert.deepEqual(body.data.entryIds, rows.map((r) => r.id));
+    assert.equal(body.data.entryId, rows[0].id);
+  });
+
+  await t.test('POST /nutrition/entry puts a proposal with its own date on that day', async () => {
+    stubAgent([proposal('Apple'), proposal('Pasta', { date: '2026-12-09' })]);
+    const { status, user } = await postEntry({ prompt: 'an apple, and pasta yesterday', date: '2026-12-10' });
+    assert.equal(status, 200);
+    const rows = await entriesFor(user);
+    assert.deepEqual(rows.map((r) => [r.name, r.date]), [['Apple', '2026-12-10'], ['Pasta', '2026-12-09']]);
+  });
+
+  await t.test('POST /nutrition/entry saves nothing when a later proposal fails to save', async () => {
+    // A name over the 255-char column limit makes the second insert fail.
+    stubAgent([proposal('Apple'), proposal('x'.repeat(300))]);
+    const { status, user } = await postEntry({ prompt: 'an apple and more', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry saves when the model wrote no reply after its proposals', async () => {
+    stubAgent([proposal('Apple')], { replyText: false });
+    const { status, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 200);
+    assert.equal((await entriesFor(user)).length, 1);
+  });
+
+  await t.test('POST /nutrition/entry saves both proposals when closing text and a stop finish follow them', async () => {
+    stubAgent([proposal('Apple'), proposal('Toast')]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 200);
+    const rows = await entriesFor(user);
+    assert.deepEqual(rows.map((r) => r.name), ['Apple', 'Toast']);
+    assert.deepEqual(body.data.entryIds, rows.map((r) => r.id));
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the agent proposes nothing', async () => {
+    stubAgent([]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /did not produce a food entry/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the deadline hits with no proposals', async (t2) => {
+    stubHangingAgent(t2, []);
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    t2.mock.timers.reset();
+    assert.equal(status, 500);
+    assert.match(body.message, /timed out.*nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the deadline hits while the model is still going after a proposal', async (t2) => {
+    stubHangingAgent(t2, [...proposeParts(proposal('Apple')), { type: 'text-delta', text: 'Logged the apple, now' }]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    t2.mock.timers.reset();
+    assert.equal(status, 500);
+    assert.match(body.message, /timed out.*nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the stream ends without a final finish', async () => {
+    stubAgent([proposal('Apple')], { tail: [{ type: 'finish-step', finishReason: 'stop' }] });
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when an error part follows the first of two proposals', async () => {
+    stubStream(async function* () {
+      yield* proposeParts(proposal('Apple'));
+      yield { type: 'error', error: new Error('provider failed') };
+      yield* proposeParts(proposal('Toast'));
+      yield* finishParts();
+    });
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing on an abort part', async () => {
+    stubAgent([proposal('Apple')], { tail: [{ type: 'abort' }] });
+    const { status, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the final finish is not a stop', async () => {
+    for (const reason of ['tool-calls', 'length', 'error', 'other']) {
+      stubAgent([proposal('Apple'), proposal('Toast')], { tail: finishParts(reason) });
+      const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+      assert.equal(status, 500, `finishReason ${reason}`);
+      assert.match(body.message, /nothing was saved/);
+      assert.deepEqual(await entriesFor(user), [], `finishReason ${reason}`);
+    }
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when propose_entry reports a tool error', async () => {
+    stubStream(async function* () {
+      yield* proposeParts(proposal('Apple'));
+      yield { type: 'tool-call', toolName: 'propose_entry' };
+      yield { type: 'tool-error', toolName: 'propose_entry', error: new Error('bad entry') };
+      yield* finishParts();
+    });
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
   });
 });
