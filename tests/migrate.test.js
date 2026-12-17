@@ -129,10 +129,11 @@ test('migrate.js apply/exit-code behavior', async (t) => {
     }
   }
 
-  function runMigrate(migrationsDir) {
+  function runMigrate(migrationsDir, extraEnv = {}) {
     db.applyTestEnv();
     const env = { ...process.env, DB_NAME: SCRATCH_DB, MIGRATIONS_DIR: migrationsDir };
     delete env.JAWSDB_URL;
+    Object.assign(env, extraEnv);
     return spawnSync('node', ['scripts/migrate.js'], {
       cwd: REPO_ROOT,
       env,
@@ -171,6 +172,29 @@ test('migrate.js apply/exit-code behavior', async (t) => {
     for (const file of realFiles) {
       assert.ok(recorded.has(file), `expected ${file} to be recorded in schema_migrations`);
     }
+  });
+
+  await t.test('migrates through JAWSDB_URL with an encoded password and a query string', async () => {
+    const dir = mkFixtureDir();
+    writeFixture(dir, '001_url_form.sql', 'CREATE TABLE widgets (id INT PRIMARY KEY);');
+    const user = encodeURIComponent(process.env.DB_USERNAME);
+    const password = encodeURIComponent(process.env.DB_PASSWORD);
+    const url = `mysql://${user}:${password}@${process.env.DB_HOST}:${process.env.DB_PORT}/${SCRATCH_DB}?charset=utf8mb4`;
+
+    const result = runMigrate(dir, { JAWSDB_URL: url });
+    assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+
+    const [rows] = await withScratchConn(conn => conn.execute('SELECT filename FROM schema_migrations'));
+    assert.deepEqual(rows.map(r => r.filename), ['001_url_form.sql']);
+  });
+
+  await t.test('an empty JAWSDB_URL fails the release instead of falling back to DB_*', async () => {
+    const dir = mkFixtureDir();
+    writeFixture(dir, '001_never_applied.sql', 'CREATE TABLE widgets (id INT PRIMARY KEY);');
+
+    const result = runMigrate(dir, { JAWSDB_URL: '' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /JAWSDB_URL is set but empty/);
   });
 
   await t.test('a comment containing a semicolon applies as one statement, not fragments', async () => {

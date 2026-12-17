@@ -1,30 +1,7 @@
 const mysql = require('mysql2/promise');
 const fs = require('fs');
 const path = require('path');
-
-// Parse mysql://user:pass@host:port/db
-function parseUrl(url) {
-  const m = url.match(/mysql:\/\/([^:]+):([^@]+)@([^:]+):(\d+)\/(.+)/);
-  if (!m) throw new Error('Invalid JAWSDB_URL format');
-  return { user: m[1], password: m[2], host: m[3], port: parseInt(m[4]), database: m[5] };
-}
-
-// Mirrors database.ts's precedence exactly: JAWSDB_URL (Heroku/production) wins whenever
-// it's set, full stop. DB_HOST/DB_PORT/DB_USERNAME/DB_PASSWORD/DB_NAME are only a fallback
-// for local dev (docker-compose), so that `pnpm run migrate` can be pointed at the local
-// MySQL container the same way the server already can be.
-function getConnectionConfig() {
-  if (process.env.JAWSDB_URL !== undefined) {
-    return parseUrl(process.env.JAWSDB_URL);
-  }
-  return {
-    host: process.env.DB_HOST,
-    port: process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306,
-    user: process.env.DB_USERNAME,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-  };
-}
+const { getConnectionConfig } = require('./dbConfig');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
