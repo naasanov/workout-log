@@ -25,7 +25,7 @@ Secrets never go into chat. On the laptop, run `factory secret set NAME` for eac
    - App name `Peak`, user support email: yours. Audience: **External**. Contact email: yours. Agree and **Create**.
    - **Branding**: app home page `https://peakhq.me`, authorized domain `peakhq.me`. Save.
    - **Data access > Add or remove scopes**: add `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`. Save.
-   - **Audience > Publishing status**: click **Publish app** to move it to **In production**. These scopes need no Google verification.
+   - **Audience**: leave **Publishing status** on **Testing** and add your own Google account (and anyone else trying Google sign-in before cutover) under **Test users**. Publishing to **In production** needs a privacy policy URL, which Peak does not have yet; it is a cutover step (8.1).
 4. Create the OAuth client: **Clients** > **Create client** > type **Web application**, name `Peak web`.
    - Authorized JavaScript origins: `https://peakhq.me`, `https://peak-ui-overhaul-review-21cb8d61c929.herokuapp.com`, `http://localhost:3001`
    - Authorized redirect URIs:
