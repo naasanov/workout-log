@@ -4,7 +4,7 @@ Every third-party call the server makes goes through `external()` (index.ts). It
 clients, or the deterministic fakes when `PEAK_FAKE_EXTERNALS=1`. Tests and the Playwright e2e
 suite use the fakes so nothing touches the network.
 
-## Adding a service (Google sign-in, email, Heroku API, ...)
+## Adding a service (email, Heroku API, ...)
 
 1. Add an interface to `types.ts` and a field on `Externals`. Keep it at the network boundary:
    caching, mapping and fallbacks stay in the calling module.

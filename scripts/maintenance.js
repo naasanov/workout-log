@@ -68,6 +68,13 @@ async function purgeExpiredSessions(pool, now) {
   return { sessions: result.affectedRows };
 }
 
+/** Deletes Google sign-ups still waiting for an invite code past their 15 minute window. */
+async function purgeExpiredPendingGoogleSignups(pool, now) {
+  const [result] = await pool.query('DELETE FROM pending_google_signups WHERE expires_at < COALESCE(?, NOW())', [cutoffParam(now)]);
+  console.log(`[maintenance] pending google sign-ups: deleted ${result.affectedRows} expired rows`);
+  return { pendingGoogleSignups: result.affectedRows };
+}
+
 /** Redacts old chat images and tool payloads, then reclaims space (see redactOldChatImages.js). */
 async function redactChatImages(pool, now) {
   const result = await runChatRetention(pool, now instanceof Date ? now : new Date());
@@ -78,6 +85,7 @@ const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
   ['purgeExpiredSessions', purgeExpiredSessions],
+  ['purgeExpiredPendingGoogleSignups', purgeExpiredPendingGoogleSignups],
   ['redactChatImages', redactChatImages],
 ];
 
@@ -116,4 +124,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, redactChatImages, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, redactChatImages, runAll, JOBS };

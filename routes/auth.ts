@@ -1,12 +1,16 @@
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { Router } from 'express';
+import type { Request } from 'express';
 import bcrypt from 'bcrypt';
 import pool from '../database';
 import handleSqlError from '../utils/handleSqlError';
 import SqlError from '../utils/sqlErrors';
-import { parseBody, ValidationError } from '../utils/validate';
+import { parseBody, parseQuery, ValidationError } from '../utils/validate';
 import { authenticateSession } from '../middleware/authenticate';
-import { changePasswordBodySchema, loginBodySchema, signupBodySchema } from '../schemas/auth';
+import { changePasswordBodySchema, googleCompleteBodySchema, googleStartQuerySchema, loginBodySchema, signupBodySchema } from '../schemas/auth';
+import { external } from '../services/external';
+import { requestOrigin } from '../utils/publicBaseUrl';
+import * as google from '../services/auth/google';
 import { assignMissingInviteCode, findInviterUuid, formatInviteCode, regenerateInviteCode, withFreshInviteCode } from '../services/auth/inviteCodes';
 import {
   SESSION_COOKIE,
@@ -32,6 +36,8 @@ type UserRow = RowDataPacket & {
   body_weight_unit?: string;
   lift_unit?: string;
   invite_code?: string;
+  has_password?: number;
+  has_google?: number;
 };
 
 function publicUser(row: UserRow) {
@@ -42,12 +48,15 @@ function publicUser(row: UserRow) {
     bodyWeightUnit: row.body_weight_unit,
     liftUnit: row.lift_unit,
     inviteCode: row.invite_code ? formatInviteCode(row.invite_code) : null,
+    hasPassword: Boolean(row.has_password),
+    hasGoogle: Boolean(row.has_google),
   };
 }
 
 async function loadUser(uuid: string): Promise<UserRow | undefined> {
   const [[row]] = await pool.query<UserRow[]>(
-    `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code
+    `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code,
+            password IS NOT NULL AS has_password, google_sub IS NOT NULL AS has_google
      FROM users WHERE user_uuid = UUID_TO_BIN(?)`,
     [uuid],
   );
@@ -77,14 +86,16 @@ router.get('/logged-in', async (req, res): Promise<any> => {
 router.post('/login', async (req, res): Promise<any> => {
   const { email, password } = parseBody(loginBodySchema, req);
 
-  let user: (UserRow & { password: string }) | undefined;
+  let user: (UserRow & { password: string | null }) | undefined;
   try {
-    [[user]] = await pool.query<(UserRow & { password: string })[]>(
-      `SELECT BIN_TO_UUID(user_uuid) AS uuid, password, email, time_zone, body_weight_unit, lift_unit, invite_code
+    [[user]] = await pool.query<(UserRow & { password: string | null })[]>(
+      `SELECT BIN_TO_UUID(user_uuid) AS uuid, password, email, time_zone, body_weight_unit, lift_unit, invite_code,
+              password IS NOT NULL AS has_password, google_sub IS NOT NULL AS has_google
        FROM users WHERE email = ?`,
       [email],
     );
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    // A Google-only account has no password hash: same answer as a wrong password.
+    if (!user || !user.password || !(await bcrypt.compare(password, user.password))) {
       return res.status(401).json({ message: 'Incorrect email or password' });
     }
     if (!user.invite_code) user.invite_code = await assignMissingInviteCode(user.uuid);
@@ -112,7 +123,8 @@ router.post('/signup', async (req, res): Promise<any> => {
       [email, hashedPassword, code, inviterUuid],
     ));
     const [[row]] = await pool.query<UserRow[]>(
-      `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code
+      `SELECT BIN_TO_UUID(user_uuid) AS uuid, email, time_zone, body_weight_unit, lift_unit, invite_code,
+              password IS NOT NULL AS has_password, google_sub IS NOT NULL AS has_google
        FROM users WHERE email = ?`,
       [email],
     );
@@ -175,6 +187,11 @@ router.post('/change-password', authenticateSession, async (req, res): Promise<a
       'SELECT password FROM users WHERE user_uuid = UUID_TO_BIN(?)',
       [uuid],
     );
+    if (row && !row.password) {
+      throw new ValidationError('This account signs in with Google and has no password to change', {
+        currentPassword: 'This account signs in with Google and has no password to change',
+      });
+    }
     if (!row || !(await bcrypt.compare(currentPassword, row.password))) {
       throw new ValidationError('Current password is incorrect', { currentPassword: 'Current password is incorrect' });
     }
@@ -199,6 +216,135 @@ router.get('/me', authenticateSession, async (req, res): Promise<any> => {
   } catch (error) {
     return handleSqlError(error, res, { fallback: [503, 'Service temporarily unavailable'] });
   }
+});
+
+// ---- Sign in with Google ----
+
+const REAUTH_REQUIRED = 'Sign in with Google again to confirm it is you';
+
+function googleRedirectUri(req: Request): string {
+  return `${requestOrigin(req)}/api/auth/google/callback`;
+}
+
+router.get('/google/start', async (req, res): Promise<any> => {
+  const { intent, invite } = parseQuery(googleStartQuerySchema, req);
+  if (!google.googleConfigured()) return res.status(503).json({ message: 'Sign in with Google is not available' });
+
+  if (intent === 'reauth') {
+    let session;
+    try {
+      session = await sessionFromRequest(req, res);
+    } catch (error) {
+      return handleSqlError(error, res, { fallback: [503, 'Service temporarily unavailable'] });
+    }
+    if (!session) return res.status(401).json({ message: 'Unauthorized: sign in required', reason: 'no_session' });
+  }
+
+  const oauth = google.newOauthState(intent, invite || null);
+  const cookie = google.encodeOauthState(oauth);
+  if (!cookie) return res.status(503).json({ message: 'Sign in with Google is not available' });
+  google.setOauthCookie(req, res, cookie);
+  return res.redirect(external().google.authorizationUrl({
+    state: oauth.state,
+    codeChallenge: google.pkceChallenge(oauth.verifier),
+    redirectUri: googleRedirectUri(req),
+    prompt: 'select_account',
+  }));
+});
+
+router.get('/google/callback', async (req, res): Promise<any> => {
+  const oauth = google.decodeOauthState(readCookie(req, google.OAUTH_COOKIE));
+  google.clearOauthCookie(req, res);
+  const fail = (code: google.GoogleErrorCode) =>
+    res.redirect(google.failureRedirect(code, oauth?.intent === 'reauth' ? '/' : '/sign-in'));
+
+  if (req.query.error) return fail(req.query.error === 'access_denied' ? 'denied' : 'failed');
+  const { code, state } = req.query;
+  if (!oauth || typeof state !== 'string' || state !== oauth.state) return fail('state');
+  if (typeof code !== 'string' || !code) return fail('failed');
+  if (!google.googleConfigured()) return fail('failed');
+
+  try {
+    const identity = await external().google.exchangeCode({
+      code,
+      codeVerifier: oauth.verifier,
+      redirectUri: googleRedirectUri(req),
+    });
+    if (!identity) return fail('failed');
+    if (!identity.emailVerified) return fail('unverified');
+
+    if (oauth.intent === 'reauth') {
+      const session = await sessionFromRequest(req, res);
+      if (!session) return fail('failed');
+      const [[row]] = await pool.query<RowDataPacket[]>(
+        'SELECT google_sub FROM users WHERE user_uuid = UUID_TO_BIN(?)',
+        [session.uuid],
+      );
+      if (!row?.google_sub || row.google_sub !== identity.sub) return fail('failed');
+      await google.markReauthenticated(session.id);
+      return res.redirect(google.frontendPath('/?google=reauthenticated'));
+    }
+
+    let uuid: string | undefined = (await google.findUserByGoogleSub(identity.sub))?.uuid;
+    if (!uuid) {
+      const byEmail = await google.findUserByEmail(identity.email);
+      if (byEmail) {
+        if (byEmail.google_sub && byEmail.google_sub !== identity.sub) return fail('failed');
+        await google.linkGoogleToUser(byEmail, identity.sub);
+        uuid = byEmail.uuid;
+      }
+    }
+    if (!uuid) {
+      if (oauth.invite) {
+        try {
+          uuid = await google.createGoogleUser(identity, oauth.invite);
+        } catch (error) {
+          if (!(error instanceof google.InvalidInviteError)) throw error;
+          await google.storePendingSignup(req, res, identity);
+          return res.redirect(google.frontendPath('/sign-up?google=pending&google_error=invite_invalid'));
+        }
+      } else {
+        await google.storePendingSignup(req, res, identity);
+        return res.redirect(google.frontendPath('/sign-up?google=pending'));
+      }
+    }
+    await startSession(req, res, uuid);
+    return res.redirect(google.frontendPath('/'));
+  } catch (error) {
+    console.error('[auth] google callback failed', error);
+    return fail('failed');
+  }
+});
+
+// Finishes a Google sign-up that arrived without a valid invite code.
+router.post('/google/complete', async (req, res): Promise<any> => {
+  const { inviteCode } = parseBody(googleCompleteBodySchema, req);
+  let user: UserRow | undefined;
+  try {
+    const pending = await google.readPendingSignup(req);
+    if (!pending) {
+      google.clearPendingCookie(req, res);
+      throw new ValidationError('Your Google sign-up expired. Start again.', {});
+    }
+    let uuid: string;
+    try {
+      uuid = await google.createGoogleUser(pending, inviteCode);
+    } catch (error) {
+      if (error instanceof google.InvalidInviteError) throw new ValidationError(INVALID_INVITE, { inviteCode: INVALID_INVITE });
+      if ((error as { code?: string })?.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ message: 'An account with this email already exists. Sign in instead.' });
+      }
+      throw error;
+    }
+    await google.deletePendingSignup(pending.tokenHash);
+    google.clearPendingCookie(req, res);
+    user = await loadUser(uuid);
+    await startSession(req, res, uuid);
+  } catch (error) {
+    if (error instanceof ValidationError) throw error;
+    return handleSqlError(error, res);
+  }
+  res.status(201).json({ message: 'User successfully created', data: { user: publicUser(user!) } });
 });
 
 export default router;

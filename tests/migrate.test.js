@@ -307,4 +307,28 @@ test('migrate.js apply/exit-code behavior', async (t) => {
     const [rows] = await withScratchConn(conn => conn.execute('SELECT filename FROM schema_migrations'));
     assert.deepEqual(rows.map(r => r.filename).sort(), ['001_create.sql', '002_dup_column.sql']);
   });
+
+  await t.test('034 grandfathers existing users as verified, leaves later signups unverified, and re-runs cleanly', async () => {
+    const dir = mkFixtureDir();
+    const files = fs.readdirSync(REAL_MIGRATIONS_DIR).filter(f => f.endsWith('.sql')).sort();
+    for (const f of files.filter(f => f < '034')) fs.copyFileSync(path.join(REAL_MIGRATIONS_DIR, f), path.join(dir, f));
+    assert.equal(runMigrate(dir).status, 0);
+    await withScratchConn(conn => conn.query(
+      "INSERT INTO users (email, password, invite_code) VALUES ('old@example.com', 'x', 'AAAAAAAA')"));
+
+    fs.copyFileSync(path.join(REAL_MIGRATIONS_DIR, '034_google_signin.sql'), path.join(dir, '034_google_signin.sql'));
+    const applied = runMigrate(dir);
+    assert.equal(applied.status, 0, `stdout:\n${applied.stdout}\nstderr:\n${applied.stderr}`);
+    await withScratchConn(conn => conn.query(
+      "INSERT INTO users (email, password, invite_code) VALUES ('new@example.com', NULL, 'BBBBBBBB')"));
+    const read = () => withScratchConn(async conn => (await conn.query(
+      'SELECT email, email_verified_at IS NOT NULL AS verified FROM users ORDER BY email'))[0]);
+    assert.deepEqual((await read()).map(r => [r.email, Number(r.verified)]), [['new@example.com', 0], ['old@example.com', 1]]);
+
+    await withScratchConn(conn => conn.query("DELETE FROM schema_migrations WHERE filename = '034_google_signin.sql'"));
+    const again = runMigrate(dir);
+    assert.equal(again.status, 0, `stdout:\n${again.stdout}\nstderr:\n${again.stderr}`);
+    assert.match(again.stdout, /warn\s+034_google_signin\.sql/);
+    assert.deepEqual((await read()).map(r => [r.email, Number(r.verified)]), [['new@example.com', 0], ['old@example.com', 1]]);
+  });
 });

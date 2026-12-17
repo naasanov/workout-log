@@ -4,7 +4,7 @@ import { searchUsdaOrOff, fetchUsdaPortions, lookupBarcodeFromOff } from '../nut
 import { isFatSecretConfiguredLive, callApiLive } from '../nutrition/fatsecret';
 import { fetchMenuDayLive, fetchRecipeLive } from '../nutrition/unc/scrape';
 import { getActualCostReport } from '../nutrition/openaiCosts';
-import type { Externals, GithubIssueInput, GithubIssueResult } from './types';
+import type { Externals, GithubIssueInput, GithubIssueResult, GoogleAuthService } from './types';
 
 async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueResult> {
   const res = await fetch(`https://api.github.com/repos/${input.repo}/issues`, {
@@ -23,6 +23,85 @@ async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueRe
   if (typeof data.number !== 'number') return { ok: false };
   return { ok: true, number: data.number };
 }
+
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+
+function googleClientId(): string | undefined {
+  return process.env.GOOGLE_CLIENT_ID || undefined;
+}
+
+function googleClientSecret(): string | undefined {
+  return process.env.GOOGLE_CLIENT_SECRET || undefined;
+}
+
+// The ID token arrives straight from Google's token endpoint over TLS with the client secret,
+// so its claims are checked (issuer, audience, expiry) without verifying the JWT signature.
+export function readGoogleIdToken(idToken: unknown, clientId: string, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (typeof idToken !== 'string') return null;
+  const part = idToken.split('.')[1];
+  if (!part) return null;
+  let claims: Record<string, unknown>;
+  try {
+    claims = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (claims.iss !== 'accounts.google.com' && claims.iss !== 'https://accounts.google.com') return null;
+  const aud = claims.aud;
+  if (!(aud === clientId || (Array.isArray(aud) && aud.includes(clientId)))) return null;
+  if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds) return null;
+  if (typeof claims.sub !== 'string' || !claims.sub || typeof claims.email !== 'string' || !claims.email) return null;
+  const verified = claims.email_verified === true || claims.email_verified === 'true';
+  return {
+    sub: claims.sub,
+    email: claims.email,
+    emailVerified: verified,
+    name: typeof claims.name === 'string' ? claims.name : null,
+  };
+}
+
+const realGoogle: GoogleAuthService = {
+  isConfigured: () => !!googleClientId() && !!googleClientSecret(),
+  authorizationUrl({ state, codeChallenge, redirectUri, prompt }) {
+    const params = new URLSearchParams({
+      client_id: googleClientId() ?? '',
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+    });
+    if (prompt) params.set('prompt', prompt);
+    return `${GOOGLE_AUTH_URL}?${params.toString()}`;
+  },
+  async exchangeCode({ code, codeVerifier, redirectUri }) {
+    const clientId = googleClientId();
+    const clientSecret = googleClientSecret();
+    if (!clientId || !clientSecret) return null;
+    try {
+      const res = await fetch(GOOGLE_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+          code_verifier: codeVerifier,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { id_token?: unknown };
+      return readGoogleIdToken(data.id_token, clientId);
+    } catch {
+      return null;
+    }
+  },
+};
 
 export const realExternals: Externals = {
   llm: {
@@ -47,4 +126,5 @@ export const realExternals: Externals = {
     isConfigured: () => !!process.env.GITHUB_TOKEN,
     createIssue: createGithubIssue,
   },
+  google: realGoogle,
 };

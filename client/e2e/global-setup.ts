@@ -5,7 +5,7 @@ import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CLIENT_DIR, CLIENT_PORT, CLIENT_URL, FAKE_LLM_SCRIPT_FILE, REPO_ROOT, SERVER_PORT, SERVER_URL, dbEnv,
+  CLIENT_DIR, CLIENT_PORT, CLIENT_URL, FAKE_GOOGLE_IDENTITY_FILE, FAKE_LLM_SCRIPT_FILE, REPO_ROOT, SERVER_PORT, SERVER_URL, dbEnv,
 } from './support/env';
 
 async function waitFor(url: string, label: string, procs: ChildProcess[], timeoutMs = 120_000): Promise<void> {
@@ -31,6 +31,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   fs.mkdirSync(path.dirname(FAKE_LLM_SCRIPT_FILE), { recursive: true });
   fs.writeFileSync(FAKE_LLM_SCRIPT_FILE, '[]');
+  fs.writeFileSync(FAKE_GOOGLE_IDENTITY_FILE, '{}');
 
   const logDir = path.dirname(FAKE_LLM_SCRIPT_FILE);
   const logs = [fs.openSync(path.join(logDir, 'server.log'), 'w'), fs.openSync(path.join(logDir, 'client.log'), 'w')];
@@ -43,6 +44,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       FRONTEND_URL: CLIENT_URL,
       PEAK_FAKE_EXTERNALS: '1',
       PEAK_FAKE_LLM_SCRIPT: FAKE_LLM_SCRIPT_FILE,
+      PEAK_FAKE_GOOGLE_IDENTITY: FAKE_GOOGLE_IDENTITY_FILE,
     },
     stdio: ['ignore', logs[0], logs[0]],
   });

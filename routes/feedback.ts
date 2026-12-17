@@ -1,4 +1,4 @@
-import { Router, Request } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
@@ -7,6 +7,7 @@ import { User } from '../types';
 import pool from '../database';
 import handleSqlError from '../utils/handleSqlError';
 import { external } from '../services/external';
+import { resolveBaseUrl } from '../utils/publicBaseUrl';
 
 const router = Router();
 router.use(authenticateToken);
@@ -69,19 +70,6 @@ function parseDataUrl(dataUrl: string): { mimeType: string; ext: string; base64:
   if (!match) throw new Error('Invalid attachment data URL');
   const [, subtype, base64] = match;
   return { mimeType: `image/${subtype}`, ext: subtype === 'jpeg' ? 'jpg' : subtype, base64 };
-}
-
-/**
- * Base URL for links back into this app (e.g. attachment images in a GitHub
- * issue body). Prefers PUBLIC_APP_URL; otherwise derives it from the
- * request, since index.ts sets no `trust proxy` and req.protocol/hostname
- * would report Heroku's internal http rather than what the client used.
- */
-function resolveBaseUrl(req: Request): string {
-  const configured = process.env.PUBLIC_APP_URL;
-  if (configured) return configured.replace(/\/+$/, '');
-  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ?? req.protocol;
-  return `${proto}://${req.headers.host}`;
 }
 
 /** The part of the email before '@', or 'unknown'. The only form of the address allowed into the public GitHub issue. */

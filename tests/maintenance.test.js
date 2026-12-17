@@ -170,6 +170,7 @@ test('maintenance jobs', async (t) => {
       ['deleteExpiredArchivedChats', false],
       ['purgeExpiredTokens', true],
       ['purgeExpiredSessions', true],
+      ['purgeExpiredPendingGoogleSignups', true],
       ['redactChatImages', true],
     ]);
     assert.equal(outcomes[0].error.message, 'boom');

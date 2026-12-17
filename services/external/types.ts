@@ -53,6 +53,21 @@ export interface GithubService {
   createIssue(input: GithubIssueInput): Promise<GithubIssueResult>;
 }
 
+export interface GoogleIdentity {
+  sub: string;
+  email: string;
+  emailVerified: boolean;
+  name: string | null;
+}
+
+/** Google OAuth 2.0 authorization code flow with PKCE (S256). */
+export interface GoogleAuthService {
+  isConfigured(): boolean;
+  authorizationUrl(input: { state: string; codeChallenge: string; redirectUri: string; prompt?: string }): string;
+  /** The verified ID token claims, or null when Google rejects the code or the token fails its checks. */
+  exchangeCode(input: { code: string; codeVerifier: string; redirectUri: string }): Promise<GoogleIdentity | null>;
+}
+
 export interface Externals {
   llm: LlmService;
   food: FoodDataService;
@@ -60,4 +75,5 @@ export interface Externals {
   unc: UncDiningService;
   openaiCosts: OpenAiCostsService;
   github: GithubService;
+  google: GoogleAuthService;
 }

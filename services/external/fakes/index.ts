@@ -1,7 +1,9 @@
 // Deterministic fakes for every external service, selected by PEAK_FAKE_EXTERNALS=1.
 import { tool } from 'ai';
 import { z } from 'zod';
-import type { Externals, GithubIssueInput } from '../types';
+import { createHash } from 'crypto';
+import fs from 'fs';
+import type { Externals, GithubIssueInput, GoogleIdentity } from '../types';
 import type { UncMenuDay } from '../../nutrition/unc/scrape';
 import { fakeLanguageModel } from './llm';
 import {
@@ -18,6 +20,42 @@ export const fakeGithubIssues: Array<GithubIssueInput & { number: number }> = []
 
 export function resetFakeGithub(): void {
   fakeGithubIssues.length = 0;
+}
+
+export const DEFAULT_FAKE_GOOGLE_IDENTITY: GoogleIdentity = {
+  sub: 'fake-google-sub',
+  email: 'google-user@example.com',
+  emailVerified: true,
+  name: 'Fake Google User',
+};
+
+let fakeGoogleIdentity: GoogleIdentity | null = null;
+// code -> PKCE challenge, so the fake rejects a verifier that does not match the start request.
+const fakeGoogleCodes = new Map<string, string>();
+let fakeGoogleCodeCounter = 0;
+
+/** Scripts the identity the next code exchanges return; null restores the default. */
+export function setFakeGoogleIdentity(identity: Partial<GoogleIdentity> | null): void {
+  fakeGoogleIdentity = identity ? { ...DEFAULT_FAKE_GOOGLE_IDENTITY, ...identity } : null;
+}
+
+export function resetFakeGoogle(): void {
+  fakeGoogleIdentity = null;
+  fakeGoogleCodes.clear();
+}
+
+// In e2e the test process writes the identity as JSON to the file named by PEAK_FAKE_GOOGLE_IDENTITY.
+function currentFakeGoogleIdentity(): GoogleIdentity {
+  const file = process.env.PEAK_FAKE_GOOGLE_IDENTITY;
+  if (!fakeGoogleIdentity && file) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') return { ...DEFAULT_FAKE_GOOGLE_IDENTITY, ...parsed };
+    } catch {
+      // no file or empty: fall through to the default
+    }
+  }
+  return fakeGoogleIdentity ?? DEFAULT_FAKE_GOOGLE_IDENTITY;
 }
 
 function matchFoods(query: string) {
@@ -74,6 +112,23 @@ export const fakeExternals: Externals = {
       const number = 1000 + fakeGithubIssues.length + 1;
       fakeGithubIssues.push({ ...input, number });
       return { ok: true, number };
+    },
+  },
+  google: {
+    isConfigured: () => process.env.PEAK_FAKE_GOOGLE_UNCONFIGURED !== '1',
+    // Points straight back at the app's callback so a browser follows it without leaving the app.
+    authorizationUrl: ({ state, codeChallenge, redirectUri }) => {
+      const code = `fake-code-${++fakeGoogleCodeCounter}`;
+      fakeGoogleCodes.set(code, codeChallenge);
+      return `${redirectUri}?${new URLSearchParams({ code, state }).toString()}`;
+    },
+    exchangeCode: async ({ code, codeVerifier }) => {
+      const challenge = fakeGoogleCodes.get(code);
+      fakeGoogleCodes.delete(code);
+      // Codes minted outside authorizationUrl (tests calling the callback directly) skip the PKCE check.
+      if (challenge !== undefined && createHash('sha256').update(codeVerifier).digest('base64url') !== challenge) return null;
+      if (challenge === undefined && !code.startsWith('fake-code')) return null;
+      return currentFakeGoogleIdentity();
     },
   },
 };

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { test as base, expect } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
-  EMPTY_USER, FAKE_LLM_SCRIPT_FILE, REPO_ROOT, SEEDED_USER, SERVER_URL, dbEnv,
+  EMPTY_USER, FAKE_GOOGLE_IDENTITY_FILE, FAKE_LLM_SCRIPT_FILE, REPO_ROOT, SEEDED_USER, SERVER_URL, dbEnv,
 } from './env';
 
 export { expect };
@@ -24,6 +24,11 @@ export function resetData(): void {
 /** Replaces the fake assistant's queue; pass [] to clear it (an empty queue answers with a default reply). */
 export function scriptAssistant(steps: FakeLlmStep[]): void {
   fs.writeFileSync(FAKE_LLM_SCRIPT_FILE, JSON.stringify(steps));
+}
+
+/** Sets the identity the fake Google service returns for the next sign-ins; {} restores the default. */
+export function scriptGoogle(identity: { sub?: string; email?: string; emailVerified?: boolean; name?: string | null }): void {
+  fs.writeFileSync(FAKE_GOOGLE_IDENTITY_FILE, JSON.stringify(identity));
 }
 
 /** Logs in through the real auth endpoint so the context holds the server's refresh cookie. */

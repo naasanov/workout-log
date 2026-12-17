@@ -86,8 +86,8 @@ async function emptyAllTables(conn) {
 async function insertUsers(conn) {
   const hash = await bcrypt.hash(E2E_PASSWORD, 4);
   await conn.query(
-    `INSERT INTO users (user_uuid, email, password, unc_dining_enabled, invite_code) VALUES
-     (UUID_TO_BIN(?), ?, ?, 1, ?), (UUID_TO_BIN(?), ?, ?, 0, ?)`,
+    `INSERT INTO users (user_uuid, email, password, unc_dining_enabled, invite_code, email_verified_at) VALUES
+     (UUID_TO_BIN(?), ?, ?, 1, ?, NOW()), (UUID_TO_BIN(?), ?, ?, 0, ?, NOW())`,
     [E2E_USER.uuid, E2E_USER.email, hash, E2E_USER.inviteCode, E2E_EMPTY_USER.uuid, E2E_EMPTY_USER.email, hash, E2E_EMPTY_USER.inviteCode],
   );
 }

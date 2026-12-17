@@ -45,7 +45,7 @@ export function readCookie(req: Request, name: string): string | undefined {
 }
 
 // Secure everywhere except localhost, where http dev and e2e servers could not store it.
-function cookieAttributes(req: Request) {
+export function cookieAttributes(req: Request) {
   const host = req.hostname;
   const local = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
   return { httpOnly: true, secure: !local, sameSite: 'lax' as const, path: '/' };

@@ -21,7 +21,7 @@ authApi.interceptors.response.use(
 )
 
 // A signed-in user, as returned by the login/signup endpoints.
-export type User = { uuid: string; email: string; inviteCode?: string | null };
+export type User = { uuid: string; email: string; inviteCode?: string | null; hasPassword?: boolean; hasGoogle?: boolean };
 
 async function login(email: string, password: string): Promise<User> {
   const res = await authApi.post(`/auth/login`, {

@@ -129,3 +129,35 @@ test('script file queue is consumed in order when PEAK_FAKE_LLM_SCRIPT is set', 
     delete process.env.PEAK_FAKE_LLM_SCRIPT;
   }
 });
+
+test('fake Google redirects back to the callback and enforces PKCE', async () => {
+  const { createHash } = require('crypto');
+  const { google } = fakes.fakeExternals;
+  fakes.resetFakeGoogle();
+  const verifier = 'v'.repeat(48);
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const url = new URL(google.authorizationUrl({ state: 's1', codeChallenge: challenge, redirectUri: 'http://app.test/api/auth/google/callback' }));
+  assert.equal(`${url.origin}${url.pathname}`, 'http://app.test/api/auth/google/callback');
+  assert.equal(url.searchParams.get('state'), 's1');
+  const code = url.searchParams.get('code');
+  assert.equal(await google.exchangeCode({ code, codeVerifier: 'wrong', redirectUri: 'x' }), null);
+  const again = new URL(google.authorizationUrl({ state: 's2', codeChallenge: challenge, redirectUri: 'http://app.test/cb' }));
+  fakes.setFakeGoogleIdentity({ email: 'x@example.com', emailVerified: false });
+  const identity = await google.exchangeCode({ code: again.searchParams.get('code'), codeVerifier: verifier, redirectUri: 'x' });
+  assert.equal(identity.email, 'x@example.com');
+  assert.equal(identity.emailVerified, false);
+  fakes.resetFakeGoogle();
+});
+
+test('real Google ID token claims are checked for issuer, audience and expiry', () => {
+  const { readGoogleIdToken } = real;
+  const token = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+  const good = { iss: 'https://accounts.google.com', aud: 'cid', exp: 2000, sub: '1', email: 'a@b.co', email_verified: true, name: 'A' };
+  assert.deepEqual(readGoogleIdToken(token(good), 'cid', 1000), { sub: '1', email: 'a@b.co', emailVerified: true, name: 'A' });
+  assert.ok(readGoogleIdToken(token({ ...good, iss: 'accounts.google.com' }), 'cid', 1000));
+  assert.equal(readGoogleIdToken(token({ ...good, iss: 'https://evil.example' }), 'cid', 1000), null);
+  assert.equal(readGoogleIdToken(token(good), 'other', 1000), null);
+  assert.equal(readGoogleIdToken(token(good), 'cid', 3000), null);
+  assert.equal(readGoogleIdToken('garbage', 'cid', 1000), null);
+  assert.equal(readGoogleIdToken(token({ ...good, email_verified: false }), 'cid', 1000).emailVerified, false);
+});

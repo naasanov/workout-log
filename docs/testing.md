@@ -23,8 +23,8 @@ request, or call `createTestSession(uuid)` for a second device.
 Every third-party call goes through the registry in `services/external/`. `external()` returns the
 real clients, or the fakes when `PEAK_FAKE_EXTERNALS=1` (read on each call). Services: `llm`
 (OpenAI chat model and web search tool), `food` (USDA, Open Food Facts), `fatsecret`, `unc`
-(dining scrape), `openaiCosts`, `github` (feedback issues). `services/external/README.md` explains
-how to add one (Google sign-in, email and the Heroku API are not there yet).
+(dining scrape), `openaiCosts`, `github` (feedback issues), `google` (sign-in). `services/external/README.md` explains
+how to add one (email and the Heroku API are not there yet).
 
 The fake chat model is a real AI SDK model, so the agent loop, tool execution and streaming all run.
 It is scripted one model call at a time:
@@ -36,6 +36,11 @@ It is scripted one model call at a time:
 - A step is `{ text }` or `{ toolCalls: [{ toolName, input }] }`. After a tool call the loop
   calls the model again, so script the follow-up text as the next step. An empty queue answers
   "Fake assistant: no scripted response."
+
+The fake Google service redirects `authorizationUrl` straight back to the callback. Script the identity
+with `setFakeGoogleIdentity({ sub, email, emailVerified, name })` and `resetFakeGoogle()` in a test
+process; in e2e write the same JSON to the file named by `PEAK_FAKE_GOOGLE_IDENTITY` (fixture
+`scriptGoogle(identity)`). `PEAK_FAKE_GOOGLE_UNCONFIGURED=1` makes the fake report not configured.
 
 ## Seed data
 

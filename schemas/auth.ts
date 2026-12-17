@@ -25,3 +25,12 @@ export const changePasswordBodySchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
   newPassword: newPasswordSchema,
 });
+
+export const googleStartQuerySchema = z.object({
+  intent: z.enum(['signin', 'signup', 'reauth']).default('signin'),
+  invite: z.string().trim().max(32).optional(),
+});
+
+export const googleCompleteBodySchema = z.object({
+  inviteCode: z.string().trim().min(1, 'Invite code is required').max(32, "That invite code isn't valid"),
+});

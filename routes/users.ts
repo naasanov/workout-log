@@ -12,6 +12,7 @@ import bcrypt from "bcrypt";
 import { parseBody, ValidationError } from "../utils/validate";
 import { assignMissingInviteCode, formatInviteCode } from "../services/auth/inviteCodes";
 import { clearSessionCookie } from "../services/auth/sessions";
+import { hasFreshReauth } from "../services/auth/google";
 import { buildExport, deleteAccount } from "../services/auth/accountData";
 import { isValidTimeZone } from "../services/time/userToday";
 import { getUnitSettings, updateUnitSettings, weightUnitSchema } from "../services/units";
@@ -129,7 +130,7 @@ router.put('/units', async (req, res): Promise<any> => {
 
 const deleteAccountSchema = z.object({
     confirm: z.string().trim().toLowerCase().refine(v => v === 'delete', 'Type "delete" to confirm'),
-    password: z.string().min(1, 'Password is required'),
+    password: z.string().optional(),
 });
 
 // Immediate, irreversible erase of everything the user owns.
@@ -141,9 +142,14 @@ router.delete('/me', async (req, res): Promise<any> => {
             'SELECT password FROM users WHERE user_uuid = UUID_TO_BIN(?);',
             [uuid],
         );
-        // Google re-confirm replaces this password check for Google-only accounts once Google sign-in exists.
-        if (!row || !(await bcrypt.compare(password, row.password))) {
-            throw new ValidationError('Password is incorrect', { password: 'Password is incorrect' });
+        if (row && !row.password) {
+            // Google-only account: a Google re-confirm on this session within the last few minutes stands in for the password.
+            if (!(await hasFreshReauth(res.locals.sessionId))) {
+                return res.status(403).json({ message: 'Confirm with Google to delete your account', reauth: 'google' });
+            }
+        } else if (!password || !row || !(await bcrypt.compare(password, row.password))) {
+            const message = password ? 'Password is incorrect' : 'Password is required';
+            throw new ValidationError(message, { password: message });
         }
         await deleteAccount(uuid);
     } catch (error) {
