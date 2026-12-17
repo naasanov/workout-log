@@ -78,7 +78,7 @@ Parallel group 3A (Body Weight, Nutrition, and Workouts are independent of each 
 🛑 **GATE 3: Workouts review.** Use it in a real gym session if possible. Status: Not started
 
 # Phase 4: Assistant
-- **4.0 Assistant run design.** **[API]** Decided 2026-12-12: one server-owned assistant run, detached from the HTTP request, with a numbered event buffer, cancel, background mode, and per-step timing written to the database. One design underpins 4.1 (timing), 4.3 (resume, stop), 5.2 (Quick add) and 5.3 (background Shortcut runs); in-process on one dyno, and a deploy mid-run marks the run failed. Build it before group 4A. Status: Not started
+- **4.0 Assistant run design.** **[API]** Decided 2026-12-12: one server-owned assistant run, detached from the HTTP request, with a numbered event buffer, cancel, background mode, and per-step timing written to the database. One design underpins 4.1 (timing), 4.3 (resume, stop), 5.2 (Quick add) and 5.3 (background Shortcut runs); in-process on one dyno, and a deploy mid-run marks the run failed. Build it before group 4A. Status: In progress (2026-12-17)
 
 Parallel group 4A
 - **4.1 Speed measurement first.** Check whether production logs hold per-step timing; build the evaluation set from real conversations with saved context snapshots; replay and record per-turn and per-tool time. Fixes are chosen from the results. Status: Not started
