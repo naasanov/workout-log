@@ -176,6 +176,7 @@ function SignIn() {
               <span>Already have an account? <Link to='/sign-in'>Sign In</Link></span>
             </div>
           </form>
+          <p><Link to="/privacy">Privacy</Link></p>
         </div>
       </div>
     </>

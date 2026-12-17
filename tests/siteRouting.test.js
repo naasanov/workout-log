@@ -107,7 +107,7 @@ test('site routing (www redirect, SPA routes, crawl files, real 404s)', async (t
     }
   });
 
-  for (const route of ['/', '/workout-log', '/sign-in', '/sign-up']) {
+  for (const route of ['/', '/workout-log', '/sign-in', '/sign-up', '/privacy']) {
     await t.test(`serves the SPA for ${route}`, async () => {
       const res = await fetch(`http://127.0.0.1:${port}${route}`);
       assert.equal(res.status, 200);

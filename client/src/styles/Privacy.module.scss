@@ -1,0 +1,48 @@
+@use "variables" as vars;
+
+.page {
+  min-height: 100vh;
+  background-color: vars.$background;
+  color: vars.$text;
+  padding: 32px 20px 64px;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+}
+
+.container {
+  max-width: 680px;
+  margin: 0 auto;
+  line-height: 1.6;
+  font-size: 16px;
+
+  h1 {
+    font-size: 32px;
+    margin: 0 0 8px;
+  }
+
+  h2 {
+    font-size: 21px;
+    margin: 32px 0 8px;
+  }
+
+  p {
+    margin: 0 0 12px;
+  }
+
+  ul {
+    margin: 0 0 12px;
+    padding-left: 22px;
+  }
+
+  li {
+    margin-bottom: 8px;
+  }
+
+  a {
+    color: vars.$primary;
+    overflow-wrap: anywhere;
+  }
+}
+
+.updated {
+  color: rgba(vars.$text, 0.7);
+}

@@ -7,7 +7,7 @@ export const WWW_HOST = 'www.peakhq.me';
 
 // Real client-side routes the SPA renders (see client/src/App.tsx). '/' also
 // carries `?tab=` query params, which Express route matching ignores.
-export const SPA_ROUTES = ['/', '/workout-log', '/sign-in', '/sign-up', '/status'];
+export const SPA_ROUTES = ['/', '/workout-log', '/sign-in', '/sign-up', '/status', '/privacy'];
 
 // Redirects the www host to the bare apex domain, preserving path and query.
 // Keyed on the Host header (req.hostname), which Heroku forwards unchanged, so

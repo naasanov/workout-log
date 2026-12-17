@@ -117,6 +117,22 @@ test('feedback GitHub issue creation failure', async (t) => {
     assert.equal(typeof rows[0].issue_number, 'number');
   });
 
+  await t.test('issue body names the submitter by local part only, never the full address', async () => {
+    process.env.GITHUB_TOKEN = 'valid-test-token';
+    let sent = null;
+    githubHandler = async (_url, init) => {
+      sent = JSON.parse(init.body);
+      return new Response(JSON.stringify({ number: 4243 }), { status: 201 });
+    };
+
+    const user = await db.createTestUser({ email: 'private.person@secret-domain.test' });
+    const { status } = await submitFeedback(baseUrl, user, { message: 'Check the issue body.' });
+    assert.equal(status, 200);
+    assert.match(sent.body, /\*\*Submitted by:\*\* private\.person\n/);
+    assert.ok(!sent.body.includes('@secret-domain.test'));
+    assert.ok(!sent.title.includes('@secret-domain.test'));
+  });
+
   await t.test('response missing a number -> 502, issue_number stays NULL', async () => {
     process.env.GITHUB_TOKEN = 'valid-test-token';
     githubHandler = async () => new Response(JSON.stringify({ html_url: 'https://github.com/x/y/issues/1' }), { status: 201 });

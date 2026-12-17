@@ -84,6 +84,11 @@ function resolveBaseUrl(req: Request): string {
   return `${proto}://${req.headers.host}`;
 }
 
+/** The part of the email before '@', or 'unknown'. The only form of the address allowed into the public GitHub issue. */
+export function submitterTag(submitterEmail: string): string {
+  return submitterEmail === 'unknown' ? 'unknown' : submitterEmail.split('@')[0];
+}
+
 type AttachmentRow = { token: string };
 
 /**
@@ -99,8 +104,7 @@ export function buildIssueTitle(body: Pick<FeedbackBody, 'category' | 'tool' | '
     : body.message.slice(0, 60).replace(/\n/g, ' ');
   const categoryLabel = body.category ?? 'other';
   const tool = body.tool ?? 'other';
-  const submitterTag = submitterEmail === 'unknown' ? 'unknown' : submitterEmail.split('@')[0];
-  return `[${submitterTag}][${categoryLabel}][${tool}] ${excerpt}${body.message.length > 60 ? '...' : ''}`;
+  return `[${submitterTag(submitterEmail)}][${categoryLabel}][${tool}] ${excerpt}${body.message.length > 60 ? '...' : ''}`;
 }
 
 type GithubIssueResult =
@@ -144,7 +148,7 @@ async function createGithubIssue(
       `**Category:** ${categoryLabel}\n` +
       `**Tool:** ${tool}\n` +
       chatLine +
-      `**Submitted by:** ${submitterEmail}\n\n` +
+      `**Submitted by:** ${submitterTag(submitterEmail)}\n\n` +
       `---\n\n${body.message}${attachmentSection}`;
 
     const issue = await external().github.createIssue({
