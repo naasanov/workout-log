@@ -1,9 +1,8 @@
 'use strict';
 
-// The single database connection resolver, shared by database.ts, scripts/migrate.js and
-// scripts/redactOldChatImages.js. JAWSDB_URL, when defined at all, is the only source and
-// is handed to mysql2 as a URI, which decodes percent-escapes and defaults a missing port.
-// DB_* is the local-dev fallback. The URL and password are never placed in an error message.
+// The one connection resolver for database.ts, migrate.js and redactOldChatImages.js.
+// JAWSDB_URL, when defined at all, is the only source and goes to mysql2 as a URI; DB_* is the dev fallback.
+// The URL and password never appear in an error message.
 function getConnectionConfig(env = process.env) {
   const url = env.JAWSDB_URL;
   if (url !== undefined) {
