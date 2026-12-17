@@ -617,6 +617,9 @@ function nowInZone(timeZone: unknown): { date: string; time: string } | null {
     }
 }
 
+/** Deadline for the agent to finish proposing entries; past it nothing is saved. */
+const NUTRITION_ENTRY_TIMEOUT_MS = 30_000;
+
 router.post('/nutrition/entry', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
     const { prompt, image, date, timezone } = req.body as { prompt?: string; image?: string; date?: unknown; timezone?: unknown };
@@ -654,10 +657,9 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
 
     const messages = [{ role: 'user', parts }];
 
-    const TIMEOUT_MS = 30_000;
     let timeoutHandle: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-        timeoutHandle = setTimeout(() => resolve('timeout'), TIMEOUT_MS);
+        timeoutHandle = setTimeout(() => resolve('timeout'), NUTRITION_ENTRY_TIMEOUT_MS);
     });
 
     try {
@@ -673,18 +675,16 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
 
         // Drain the whole stream, collecting every propose_entry output. The deadline
         // is raced against each read so a stalled model cannot hold the request open.
+        // Entries are saved only when the stream ends in a final `finish` with reason `stop`.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const proposals: any[] = [];
-        // True once the model is writing its closing reply after the last proposal.
-        let replying = false;
-        let timedOut = false;
+        let failure: string | null = 'Agent ended before finishing its food entries';
         const iterator = result.fullStream[Symbol.asyncIterator]();
 
         while (true) {
             const next = await Promise.race([iterator.next(), timeout]);
             if (next === 'timeout') {
-                timedOut = true;
-                void iterator.return?.(undefined);
+                failure = 'Agent timed out before finishing its food entries';
                 break;
             }
             if (next.done) break;
@@ -692,19 +692,23 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             if (part.type === 'tool-result' && part.toolName === 'propose_entry') {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 proposals.push((part as any).output);
-                replying = false;
-            } else if (part.type === 'tool-call') {
-                replying = false;
-            } else if (part.type === 'text-delta' && proposals.length > 0) {
-                replying = true;
+            } else if (part.type === 'tool-error' && part.toolName === 'propose_entry') {
+                failure = 'Agent failed to propose a food entry';
+                break;
+            } else if (part.type === 'error' || part.type === 'abort') {
+                failure = 'Agent failed before finishing its food entries';
+                break;
+            } else if (part.type === 'finish') {
+                failure = part.finishReason === 'stop' ? null : 'Agent stopped before finishing its food entries';
+                break;
             }
         }
 
-        clearTimeout(timeoutHandle);
+        // Cancels a stream that is still open (timeout, failure); a rejection from it is not actionable.
+        void iterator.return?.(undefined)?.catch(() => {});
 
-        // A deadline hit during the closing reply is fine; one hit while proposals may still come saves nothing.
-        if (timedOut && !(proposals.length > 0 && replying)) {
-            return res.status(500).json({ message: 'Agent timed out before finishing its food entries; nothing was saved' });
+        if (failure) {
+            return res.status(500).json({ message: `${failure}; nothing was saved` });
         }
 
         if (proposals.length === 0) {
@@ -751,8 +755,9 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             message: entryIds.length === 1 ? 'Food entry added successfully' : `${entryIds.length} food entries added successfully`,
         });
     } catch (error) {
-        clearTimeout(timeoutHandle);
         return handleSqlError(error, res);
+    } finally {
+        clearTimeout(timeoutHandle);
     }
 });
 

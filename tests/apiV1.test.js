@@ -693,23 +693,44 @@ test('apiV1 routes', async (t) => {
     };
   }
 
-  // Stubs the agent to emit each proposal as a propose_entry tool result, then
-  // closing reply text. Returns the list that collects the options it was called with.
-  function stubAgent(proposals, { replyText = true } = {}) {
+  const proposeParts = (output) => [
+    { type: 'tool-call', toolName: 'propose_entry' },
+    { type: 'tool-result', toolName: 'propose_entry', output },
+  ];
+  const finishParts = (finishReason = 'stop') => [
+    { type: 'finish-step', finishReason },
+    { type: 'finish', finishReason },
+  ];
+
+  // Stubs the agent with a stream built by makeStream(). Returns the list that
+  // collects the options the stub was called with.
+  function stubStream(makeStream) {
     const calls = [];
     agentModule.streamNutritionChat = async (options) => {
       calls.push(options);
-      return {
-        fullStream: (async function* () {
-          for (const output of proposals) {
-            yield { type: 'tool-call', toolName: 'propose_entry' };
-            yield { type: 'tool-result', toolName: 'propose_entry', output };
-          }
-          if (replyText) yield { type: 'text-delta', text: 'Logged.' };
-        })(),
-      };
+      return { fullStream: makeStream() };
     };
     return calls;
+  }
+
+  // Emits each proposal as a propose_entry tool result, then closing reply text
+  // and the final stop finish the route requires before it saves anything.
+  function stubAgent(proposals, { replyText = true, tail = finishParts() } = {}) {
+    return stubStream(async function* () {
+      for (const output of proposals) yield* proposeParts(output);
+      if (replyText) yield { type: 'text-delta', text: 'Logged.' };
+      yield* tail;
+    });
+  }
+
+  // Emits `parts`, fires the route's 30s deadline via the mocked clock, then never yields again.
+  function stubHangingAgent(t2, parts) {
+    t2.mock.timers.enable({ apis: ['setTimeout'] });
+    return stubStream(async function* () {
+      yield* parts;
+      t2.mock.timers.tick(30_000);
+      await new Promise(() => {});
+    });
   }
 
   async function postEntry(body) {
@@ -829,10 +850,89 @@ test('apiV1 routes', async (t) => {
     assert.equal((await entriesFor(user)).length, 1);
   });
 
+  await t.test('POST /nutrition/entry saves both proposals when closing text and a stop finish follow them', async () => {
+    stubAgent([proposal('Apple'), proposal('Toast')]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 200);
+    const rows = await entriesFor(user);
+    assert.deepEqual(rows.map((r) => r.name), ['Apple', 'Toast']);
+    assert.deepEqual(body.data.entryIds, rows.map((r) => r.id));
+  });
+
   await t.test('POST /nutrition/entry 500s and saves nothing when the agent proposes nothing', async () => {
     stubAgent([]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /did not produce a food entry/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the deadline hits with no proposals', async (t2) => {
+    stubHangingAgent(t2, []);
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    t2.mock.timers.reset();
+    assert.equal(status, 500);
+    assert.match(body.message, /timed out.*nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the deadline hits while the model is still going after a proposal', async (t2) => {
+    stubHangingAgent(t2, [...proposeParts(proposal('Apple')), { type: 'text-delta', text: 'Logged the apple, now' }]);
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    t2.mock.timers.reset();
+    assert.equal(status, 500);
+    assert.match(body.message, /timed out.*nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the stream ends without a final finish', async () => {
+    stubAgent([proposal('Apple')], { tail: [{ type: 'finish-step', finishReason: 'stop' }] });
+    const { status, body, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when an error part follows the first of two proposals', async () => {
+    stubStream(async function* () {
+      yield* proposeParts(proposal('Apple'));
+      yield { type: 'error', error: new Error('provider failed') };
+      yield* proposeParts(proposal('Toast'));
+      yield* finishParts();
+    });
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing on an abort part', async () => {
+    stubAgent([proposal('Apple')], { tail: [{ type: 'abort' }] });
     const { status, user } = await postEntry({ prompt: 'an apple', date: '2026-12-10' });
     assert.equal(status, 500);
+    assert.deepEqual(await entriesFor(user), []);
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when the final finish is not a stop', async () => {
+    for (const reason of ['tool-calls', 'length', 'error', 'other']) {
+      stubAgent([proposal('Apple'), proposal('Toast')], { tail: finishParts(reason) });
+      const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+      assert.equal(status, 500, `finishReason ${reason}`);
+      assert.match(body.message, /nothing was saved/);
+      assert.deepEqual(await entriesFor(user), [], `finishReason ${reason}`);
+    }
+  });
+
+  await t.test('POST /nutrition/entry 500s and saves nothing when propose_entry reports a tool error', async () => {
+    stubStream(async function* () {
+      yield* proposeParts(proposal('Apple'));
+      yield { type: 'tool-call', toolName: 'propose_entry' };
+      yield { type: 'tool-error', toolName: 'propose_entry', error: new Error('bad entry') };
+      yield* finishParts();
+    });
+    const { status, body, user } = await postEntry({ prompt: 'an apple and toast', date: '2026-12-10' });
+    assert.equal(status, 500);
+    assert.match(body.message, /nothing was saved/);
     assert.deepEqual(await entriesFor(user), []);
   });
 });
