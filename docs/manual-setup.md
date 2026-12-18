@@ -46,6 +46,12 @@ Secrets never go into chat. On the laptop, run `factory secret set NAME` for eac
 3. On the laptop, run `factory secret set OPENAI_API_KEY_STAGING` and paste it. The orchestrator sets it as OPENAI_API_KEY on the staging and overhaul apps.
 4. Switch back to the production project, open **Settings > General**, copy the **Project ID** (starts with `proj_`), and send it to the orchestrator; it is not secret. It goes on prod as OPENAI_PROJECT_ID so billed cost counts only prod.
 
+## Apple and Expo accounts
+1. Enroll in the Apple Developer Program at developer.apple.com/programs ($99 a year; approval can take a day or two).
+2. Create a free account at expo.dev.
+3. In Expo, open Account settings, Access tokens, create a token named "Peak factory", and run `factory secret set EXPO_TOKEN` on the laptop with it.
+4. Tell the orchestrator; it links the Apple account to Expo during the first iOS build. Only needed for 1.0 if the spike can't run in Expo Go.
+
 ## Demo account
 1. Sign up on staging with a dedicated email (e.g. `demo@peakhq.me`).
 2. Tell the orchestrator; it seeds realistic workouts, meals and weigh-ins into the account.
