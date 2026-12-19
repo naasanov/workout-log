@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-const PORT = 4173;
+// E2E_PORT and APP_DIST let parallel runs use their own port and export.
+const PORT = Number(process.env.E2E_PORT ?? 4173);
 
 export default defineConfig({
   testDir: './e2e',
@@ -15,5 +16,5 @@ export default defineConfig({
     { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
   ],
   // Serves the exported build (run `pnpm run build:web` first).
-  webServer: { command: 'node e2e/serve.mjs', url: `http://localhost:${PORT}/next/showcase`, reuseExistingServer: !process.env.CI, env: { PORT: String(PORT) } },
+  webServer: { command: 'node e2e/serve.mjs', url: `http://localhost:${PORT}/next/showcase`, reuseExistingServer: !process.env.CI, env: { PORT: String(PORT), ...(process.env.APP_DIST ? { APP_DIST: process.env.APP_DIST } : {}) } },
 });
