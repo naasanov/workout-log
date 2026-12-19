@@ -58,8 +58,10 @@ Without it, DB-backed tests **skip** rather than fail, so `pnpm test` still pass
 Two things to know before writing tests:
 
 - **`DB_NAME` must contain `_test`.** The harness refuses anything else, because `resetDb()`
-  empties every table. To run concurrently with someone else, take your own schema:
-  `DB_NAME=workout_log_test_mine pnpm run test:file tests/foo.test.js`.
+  empties every table. When unset it defaults to `workout_log_test_<checkout dir name>`, so
+  each checkout has its own schema, created on first run. To run concurrently within one
+  checkout, take your own: `DB_NAME=workout_log_test_mine pnpm run test:file tests/foo.test.js`.
+  `tests/migrate.test.js` derives its scratch schema as `<DB_NAME>_migrate_scratch`.
 - **`resetDb()` uses `DELETE`, not `TRUNCATE`**, so `AUTO_INCREMENT` is not reset and ids
   climb across tests within a file. Never assert a literal id value.
 

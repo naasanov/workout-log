@@ -1,6 +1,6 @@
 // Test database harness for route-level characterization tests under tests/*.test.js.
 //
-// Uses a separate schema (workout_log_test) on the SAME MySQL container that
+// Uses a per-checkout schema (workout_log_test_<checkout dir>) on the SAME MySQL container that
 // docker-compose.yml / DB_PORT=3307 already point at, rather than a second
 // container or host port -- other Claude sessions share this Docker daemon
 // and its ports, so a second published port would collide.
@@ -15,16 +15,31 @@ const { execFileSync } = require('child_process');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 
+const { getAdminConfig } = require('./dbConfig');
+
 const REPO_ROOT = path.join(__dirname, '..');
+
+// Each checkout gets its own schema, so migrations run in one checkout never
+// leak into another. The directory name is reduced to a MySQL-safe, short slug.
+function defaultDbName() {
+  const slug = path
+    .basename(REPO_ROOT)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 30)
+    .replace(/_+$/, '');
+  return `workout_log_test_${slug || 'checkout'}`;
+}
 
 const TEST_DB_DEFAULTS = {
   DB_HOST: '127.0.0.1',
   DB_PORT: '3307',
-  // root, not the `dev` app user: creating/dropping the workout_log_test schema
+  // root, not the `dev` app user: creating/dropping the test schema
   // requires privileges dev (scoped to `workout_log` only) does not have.
   DB_USERNAME: 'root',
   DB_PASSWORD: 'root',
-  DB_NAME: 'workout_log_test',
+  DB_NAME: defaultDbName(),
   ACCESS_TOKEN_SECRET: 'test-access-token-secret',
   REFRESH_TOKEN_SECRET: 'test-refresh-token-secret',
 };
@@ -60,13 +75,7 @@ async function isDbReachable() {
   const mysql = require('mysql2/promise');
   let conn;
   try {
-    conn = await mysql.createConnection({
-      host: process.env.DB_HOST,
-      port: parseInt(process.env.DB_PORT, 10),
-      user: process.env.DB_USERNAME,
-      password: process.env.DB_PASSWORD,
-      connectTimeout: 2000,
-    });
+    conn = await mysql.createConnection({ ...getAdminConfig(), connectTimeout: 2000 });
     await conn.ping();
     return true;
   } catch {
@@ -79,12 +88,7 @@ async function isDbReachable() {
 async function ensureSchemaExists() {
   applyTestEnv();
   const mysql = require('mysql2/promise');
-  const conn = await mysql.createConnection({
-    host: process.env.DB_HOST,
-    port: parseInt(process.env.DB_PORT, 10),
-    user: process.env.DB_USERNAME,
-    password: process.env.DB_PASSWORD,
-  });
+  const conn = await mysql.createConnection(getAdminConfig());
   try {
     await conn.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME}\``);
   } finally {
@@ -205,6 +209,7 @@ async function closePool() {
 
 module.exports = {
   applyTestEnv,
+  defaultDbName,
   requireTs,
   getPool,
   isDbReachable,
