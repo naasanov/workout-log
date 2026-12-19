@@ -1,7 +1,7 @@
-// Invite-only sign-up through the current SignUp page: a valid code creates the account and
-// signs in, a bad code shows the server's message under the field. ?invite= prefills the field.
+// Invite-only sign-up through the current SignUp page: a valid code creates the account (signed in
+// only after the emailed link), a bad code shows the server's message under the field. ?invite= prefills the field.
 import { test, expect, resetData } from './support/fixtures';
-import { SEEDED_USER } from './support/env';
+import { SEEDED_USER, SERVER_URL } from './support/env';
 
 test.describe('invite-only sign-up', () => {
   test.afterAll(() => resetData());
@@ -16,13 +16,18 @@ test.describe('invite-only sign-up', () => {
     await expect(page).toHaveURL(/sign-up/);
   });
 
-  test('a valid code from the invite link creates the account and signs in', async ({ page }) => {
+  test('a valid code from the invite link creates the account but waits for email verification', async ({ page }) => {
     await page.goto(`/sign-up?invite=${SEEDED_USER.inviteCode}`);
     await expect(page.locator('#inviteCode')).toHaveValue(SEEDED_USER.inviteCode);
     await page.locator('#email').fill('invited-friend@example.com');
     await page.locator('#password').fill('Str0ng!Passw0rd');
     await page.getByRole('button', { name: 'Sign Up' }).click();
-    await expect(page).not.toHaveURL(/sign-up/);
-    await expect(page.getByRole('link', { name: 'Sign In' })).toHaveCount(0);
+    // The check-your-email screen arrives with 2.4; until then the account exists but has no session.
+    const login = () => page.context().request.post(`${SERVER_URL}/api/auth/login`, {
+      data: { email: 'invited-friend@example.com', password: 'Str0ng!Passw0rd' },
+    });
+    await expect.poll(async () => (await login()).status()).toBe(403);
+    expect((await (await login()).json()).code).toBe('email_unverified');
+    expect((await page.context().request.get(`${SERVER_URL}/api/auth/me`)).status()).toBe(401);
   });
 });

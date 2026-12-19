@@ -67,8 +67,7 @@ test('account lifecycle', async (t) => {
 
     const ok = await signup(inviter.inviteCode);
     assert.equal(ok.status, 201);
-    const { data } = await ok.json();
-    assert.match(data.user.inviteCode, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/);
+    assert.equal((await ok.json()).code, 'email_unverified');
     const row = await userRow('new@example.com');
     assert.equal(row.invitedBy, inviter.uuid);
     assert.match(row.invite_code, ALPHABET);

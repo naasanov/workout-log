@@ -3,7 +3,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import type { Externals, GithubIssueInput, GoogleIdentity } from '../types';
+import type { EmailMessage, Externals, GithubIssueInput, GoogleIdentity } from '../types';
 import type { UncMenuDay } from '../../nutrition/unc/scrape';
 import { fakeLanguageModel } from './llm';
 import {
@@ -20,6 +20,13 @@ export const fakeGithubIssues: Array<GithubIssueInput & { number: number }> = []
 
 export function resetFakeGithub(): void {
   fakeGithubIssues.length = 0;
+}
+
+/** Messages "sent" through the fake email service, in order. */
+export const fakeSentEmails: EmailMessage[] = [];
+
+export function resetFakeEmail(): void {
+  fakeSentEmails.length = 0;
 }
 
 export const DEFAULT_FAKE_GOOGLE_IDENTITY: GoogleIdentity = {
@@ -129,6 +136,13 @@ export const fakeExternals: Externals = {
       if (challenge !== undefined && createHash('sha256').update(codeVerifier).digest('base64url') !== challenge) return null;
       if (challenge === undefined && !code.startsWith('fake-code')) return null;
       return currentFakeGoogleIdentity();
+    },
+  },
+  email: {
+    isConfigured: () => true,
+    send: async (message) => {
+      fakeSentEmails.push(message);
+      return { ok: true };
     },
   },
 };

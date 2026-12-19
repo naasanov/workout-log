@@ -120,7 +120,7 @@ test('auth sessions', async (t) => {
     assert.equal((await me(cookieOf(a.raw))).status, 200);
   });
 
-  await t.test('signup validates the password rules and signs the new user in', async () => {
+  await t.test('signup validates the password rules and creates the account without a session until the email is verified', async () => {
     const inviter = await db.createTestUser();
     const inviteCode = inviter.inviteCode;
     const weak = await post('/signup', { body: { email: 'new@example.com', password: 'weak', inviteCode } });
@@ -128,7 +128,8 @@ test('auth sessions', async (t) => {
     assert.ok((await weak.json()).fieldErrors.password);
     const ok = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD, inviteCode } });
     assert.equal(ok.status, 201);
-    assert.equal((await me(cookieOf(sessionCookie(ok).raw))).status, 200);
+    assert.equal(sessionCookie(ok), null);
+    assert.equal((await ok.json()).code, 'email_unverified');
     const dup = await post('/signup', { body: { email: 'new@example.com', password: PASSWORD, inviteCode } });
     assert.equal(dup.status, 409);
   });

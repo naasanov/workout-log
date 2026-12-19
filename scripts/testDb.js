@@ -172,14 +172,14 @@ async function createTestSession(uuid, { userAgent = 'node-test' } = {}) {
 // Inserts a user directly (bypassing the signup route) and returns its uuid,
 // credentials, bare invite code, and a session: `token` is the raw session token and authHeader()
 // the Cookie header carrying it.
-async function createTestUser({ email, password = 'password123' } = {}) {
+async function createTestUser({ email, password = 'password123', verified = true } = {}) {
   const pool = getPool();
   const uniqueEmail = email ?? `test-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
   const hashed = await bcrypt.hash(password, 10);
 
   let inviteCode = '';
   for (let i = 0; i < 8; i++) inviteCode += INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)];
-  await pool.query('INSERT INTO users (email, password, invite_code) VALUES (?, ?, ?)', [uniqueEmail, hashed, inviteCode]);
+  await pool.query('INSERT INTO users (email, password, invite_code, email_verified_at) VALUES (?, ?, ?, IF(?, NOW(), NULL))', [uniqueEmail, hashed, inviteCode, verified]);
   const [[row]] = await pool.query(
     'SELECT BIN_TO_UUID(user_uuid) as uuid FROM users WHERE email = ?',
     [uniqueEmail]

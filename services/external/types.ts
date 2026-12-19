@@ -68,6 +68,19 @@ export interface GoogleAuthService {
   exchangeCode(input: { code: string; codeVerifier: string; redirectUri: string }): Promise<GoogleIdentity | null>;
 }
 
+export interface EmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** Transactional email (Resend). `send` resolves ok:false rather than throwing on a delivery failure. */
+export interface EmailService {
+  isConfigured(): boolean;
+  send(message: EmailMessage): Promise<{ ok: true } | { ok: false; status?: number }>;
+}
+
 export interface Externals {
   llm: LlmService;
   food: FoodDataService;
@@ -76,4 +89,5 @@ export interface Externals {
   openaiCosts: OpenAiCostsService;
   github: GithubService;
   google: GoogleAuthService;
+  email: EmailService;
 }

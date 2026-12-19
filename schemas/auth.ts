@@ -34,3 +34,12 @@ export const googleStartQuerySchema = z.object({
 export const googleCompleteBodySchema = z.object({
   inviteCode: z.string().trim().min(1, 'Invite code is required').max(32, "That invite code isn't valid"),
 });
+
+export const emailOnlyBodySchema = z.object({
+  email: z.string().trim().min(1, 'Email is required').email('Enter a valid email address'),
+});
+
+export const resetPasswordBodySchema = z.object({
+  token: z.string().min(1, 'Reset link is invalid').max(200, 'Reset link is invalid'),
+  newPassword: newPasswordSchema,
+});

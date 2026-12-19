@@ -116,6 +116,7 @@ export async function linkGoogleToUser(user: GoogleUserRow, sub: string): Promis
     [sub, user.uuid],
   );
   await endAllSessions(user.uuid);
+  await pool.query('DELETE FROM email_tokens WHERE user_uuid = UUID_TO_BIN(?)', [user.uuid]);
 }
 
 export class InvalidInviteError extends Error {}

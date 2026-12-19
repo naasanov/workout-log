@@ -4,7 +4,7 @@ import { searchUsdaOrOff, fetchUsdaPortions, lookupBarcodeFromOff } from '../nut
 import { isFatSecretConfiguredLive, callApiLive } from '../nutrition/fatsecret';
 import { fetchMenuDayLive, fetchRecipeLive } from '../nutrition/unc/scrape';
 import { getActualCostReport } from '../nutrition/openaiCosts';
-import type { Externals, GithubIssueInput, GithubIssueResult, GoogleAuthService } from './types';
+import type { Externals, GithubIssueInput, GithubIssueResult, GoogleAuthService, EmailService } from './types';
 
 async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueResult> {
   const res = await fetch(`https://api.github.com/repos/${input.repo}/issues`, {
@@ -103,6 +103,25 @@ const realGoogle: GoogleAuthService = {
   },
 };
 
+export const DEFAULT_EMAIL_FROM = 'Peak <no-reply@peakhq.me>';
+
+const realEmail: EmailService = {
+  isConfigured: () => !!process.env.RESEND_API_KEY,
+  async send({ to, subject, text, html }) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: process.env.EMAIL_FROM || DEFAULT_EMAIL_FROM, to: [to], subject, text, html }),
+        signal: AbortSignal.timeout(8000),
+      });
+      return res.ok ? { ok: true } : { ok: false, status: res.status };
+    } catch {
+      return { ok: false };
+    }
+  },
+};
+
 export const realExternals: Externals = {
   llm: {
     languageModel: (modelId) => openai(modelId),
@@ -127,4 +146,5 @@ export const realExternals: Externals = {
     createIssue: createGithubIssue,
   },
   google: realGoogle,
+  email: realEmail,
 };

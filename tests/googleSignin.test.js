@@ -132,7 +132,7 @@ test('sign in with Google', async (t) => {
   });
 
   await t.test('linking an unconfirmed email signup claims it: password nulled, old sessions revoked', async () => {
-    const victimSetup = await db.createTestUser({ email: 'g@example.com', password: PASSWORD });
+    const victimSetup = await db.createTestUser({ email: 'g@example.com', password: PASSWORD, verified: false });
     assert.equal((await userByEmail('g@example.com')).email_verified_at, null);
     const { cookies, where } = await flow('intent=signin', { identity: ident() });
     assert.equal(where, '/');

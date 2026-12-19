@@ -75,6 +75,13 @@ async function purgeExpiredPendingGoogleSignups(pool, now) {
   return { pendingGoogleSignups: result.affectedRows };
 }
 
+/** Deletes emailed verification and reset tokens past their expiry (used ones included). */
+async function purgeExpiredEmailTokens(pool, now) {
+  const [result] = await pool.query('DELETE FROM email_tokens WHERE expires_at < COALESCE(?, NOW())', [cutoffParam(now)]);
+  console.log(`[maintenance] email tokens: deleted ${result.affectedRows} expired rows`);
+  return { emailTokens: result.affectedRows };
+}
+
 /** Redacts old chat images and tool payloads, then reclaims space (see redactOldChatImages.js). */
 async function redactChatImages(pool, now) {
   const result = await runChatRetention(pool, now instanceof Date ? now : new Date());
@@ -98,6 +105,7 @@ const JOBS = [
   ['purgeExpiredTokens', purgeExpiredTokens],
   ['purgeExpiredSessions', purgeExpiredSessions],
   ['purgeExpiredPendingGoogleSignups', purgeExpiredPendingGoogleSignups],
+  ['purgeExpiredEmailTokens', purgeExpiredEmailTokens],
   ['redactChatImages', redactChatImages],
   ['failStaleAssistantRuns', failStaleAssistantRuns],
 ];
@@ -137,4 +145,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, redactChatImages, failStaleAssistantRuns, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, runAll, JOBS };

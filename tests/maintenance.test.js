@@ -117,6 +117,20 @@ test('maintenance jobs', async (t) => {
     assert.deepEqual(left, ['live-hash']);
   });
 
+  await t.test('purgeExpiredEmailTokens deletes only tokens past expires_at', async () => {
+    const user = await db.createTestUser();
+    await pool.query(
+      `INSERT INTO email_tokens (user_uuid, kind, token_hash, expires_at) VALUES
+       (UUID_TO_BIN(?), 'verify', 'expired-hash', ?), (UUID_TO_BIN(?), 'reset', 'live-hash', ?)`,
+      [user.uuid, datetimeOffset(0, -1), user.uuid, datetimeOffset(0, 1)],
+    );
+
+    const result = await jobs.purgeExpiredEmailTokens(pool, NOW);
+    assert.deepEqual(result, { emailTokens: 1 });
+    const left = (await pool.query('SELECT token_hash FROM email_tokens'))[0].map((r) => r.token_hash);
+    assert.deepEqual(left, ['live-hash']);
+  });
+
   await t.test('redactChatImages redacts images in rows older than the cutoff and keeps recent ones', async () => {
     const user = await db.createTestUser();
     const id = await conversation(user, { archivedAt: null, expiresAt: null });
@@ -171,6 +185,7 @@ test('maintenance jobs', async (t) => {
       ['purgeExpiredTokens', true],
       ['purgeExpiredSessions', true],
       ['purgeExpiredPendingGoogleSignups', true],
+      ['purgeExpiredEmailTokens', true],
       ['redactChatImages', true],
       ['failStaleAssistantRuns', true],
     ]);
