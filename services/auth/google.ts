@@ -4,7 +4,8 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../../database';
 import { external } from '../external';
 import { findInviterUuid, withFreshInviteCode } from './inviteCodes';
-import { cookieAttributes, endAllSessions, hashToken, readCookie } from './sessions';
+import { cookieAttributes, endAllSessions, hashToken, readCookie, type ResolvedSession } from './sessions';
+import type { GoogleIdentity } from '../external/types';
 
 export const OAUTH_COOKIE = 'peak_google_oauth';
 export const PENDING_COOKIE = 'peak_google_pending';
@@ -181,4 +182,53 @@ export async function hasFreshReauth(sessionId: number): Promise<boolean> {
     [REAUTH_WINDOW_MINUTES, sessionId],
   );
   return Boolean(row?.fresh);
+}
+
+/** Audiences native ID tokens may carry: the web client plus the comma-separated PEAK_GOOGLE_NATIVE_CLIENT_IDS. */
+export function nativeAudiences(): string[] {
+  const ids = [process.env.GOOGLE_CLIENT_ID, ...(process.env.PEAK_GOOGLE_NATIVE_CLIENT_IDS ?? '').split(',')];
+  return [...new Set(ids.map((id) => id?.trim()).filter((id): id is string => !!id))];
+}
+
+export type IdentityOutcome =
+  | { kind: 'session'; uuid: string; created: boolean }
+  | { kind: 'reauthenticated' }
+  | { kind: 'failed' }
+  | { kind: 'invite_required' }
+  | { kind: 'invite_invalid' };
+
+/**
+ * The rules shared by the web callback and native sign-in, for an identity whose email is verified:
+ * reauth marks the session, otherwise sign in by sub, link by email, or create with an invite.
+ */
+export async function completeIdentity(
+  identity: GoogleIdentity,
+  { intent, invite, session }: { intent: GoogleIntent; invite: string | null; session: ResolvedSession | null },
+): Promise<IdentityOutcome> {
+  if (intent === 'reauth') {
+    if (!session) return { kind: 'failed' };
+    const [[row]] = await pool.query<RowDataPacket[]>(
+      'SELECT google_sub FROM users WHERE user_uuid = UUID_TO_BIN(?)',
+      [session.uuid],
+    );
+    if (!row?.google_sub || row.google_sub !== identity.sub) return { kind: 'failed' };
+    await markReauthenticated(session.id);
+    return { kind: 'reauthenticated' };
+  }
+
+  const bySub = await findUserByGoogleSub(identity.sub);
+  if (bySub) return { kind: 'session', uuid: bySub.uuid, created: false };
+  const byEmail = await findUserByEmail(identity.email);
+  if (byEmail) {
+    if (byEmail.google_sub && byEmail.google_sub !== identity.sub) return { kind: 'failed' };
+    await linkGoogleToUser(byEmail, identity.sub);
+    return { kind: 'session', uuid: byEmail.uuid, created: false };
+  }
+  if (!invite) return { kind: 'invite_required' };
+  try {
+    return { kind: 'session', uuid: await createGoogleUser(identity, invite), created: true };
+  } catch (error) {
+    if (error instanceof InvalidInviteError) return { kind: 'invite_invalid' };
+    throw error;
+  }
 }

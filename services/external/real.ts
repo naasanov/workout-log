@@ -61,6 +61,25 @@ export function readGoogleIdToken(idToken: unknown, clientId: string, nowSeconds
   };
 }
 
+const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
+
+// Google's tokeninfo has already verified the signature; this checks the claims it returns.
+export function readTokeninfoClaims(claims: unknown, audiences: string[], nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!claims || typeof claims !== 'object') return null;
+  const c = claims as Record<string, unknown>;
+  if (c.iss !== 'accounts.google.com' && c.iss !== 'https://accounts.google.com') return null;
+  if (typeof c.aud !== 'string' || !audiences.includes(c.aud)) return null;
+  const exp = Number(c.exp);
+  if (!Number.isFinite(exp) || exp <= nowSeconds) return null;
+  if (typeof c.sub !== 'string' || !c.sub || typeof c.email !== 'string' || !c.email) return null;
+  return {
+    sub: c.sub,
+    email: c.email,
+    emailVerified: c.email_verified === true || c.email_verified === 'true',
+    name: typeof c.name === 'string' ? c.name : null,
+  };
+}
+
 const realGoogle: GoogleAuthService = {
   isConfigured: () => !!googleClientId() && !!googleClientSecret(),
   authorizationUrl({ state, codeChallenge, redirectUri, prompt }) {
@@ -97,6 +116,18 @@ const realGoogle: GoogleAuthService = {
       if (!res.ok) return null;
       const data = (await res.json()) as { id_token?: unknown };
       return readGoogleIdToken(data.id_token, clientId);
+    } catch {
+      return null;
+    }
+  },
+  async verifyIdToken({ idToken, audiences }) {
+    if (!audiences.length) return null;
+    try {
+      const res = await fetch(`${GOOGLE_TOKENINFO_URL}?${new URLSearchParams({ id_token: idToken }).toString()}`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return null;
+      return readTokeninfoClaims(await res.json(), audiences);
     } catch {
       return null;
     }

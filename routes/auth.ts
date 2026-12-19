@@ -7,7 +7,7 @@ import handleSqlError from '../utils/handleSqlError';
 import SqlError from '../utils/sqlErrors';
 import { parseBody, parseQuery, ValidationError } from '../utils/validate';
 import { authenticateSession } from '../middleware/authenticate';
-import { changePasswordBodySchema, emailOnlyBodySchema, googleCompleteBodySchema, googleStartQuerySchema, loginBodySchema, resetPasswordBodySchema, signupBodySchema } from '../schemas/auth';
+import { changePasswordBodySchema, emailOnlyBodySchema, googleCompleteBodySchema, googleNativeBodySchema, googleStartQuerySchema, loginBodySchema, resetPasswordBodySchema, signupBodySchema } from '../schemas/auth';
 import { external } from '../services/external';
 import { requestOrigin } from '../utils/publicBaseUrl';
 import { consumeEmailToken, issueEmailToken, sendEmailInBackground } from '../services/auth/emailTokens';
@@ -20,6 +20,7 @@ import {
   endAllSessions,
   endOtherSessions,
   endSessionByToken,
+  readBearer,
   readCookie,
   sessionFromRequest,
   startSession,
@@ -89,6 +90,7 @@ router.post('/login', async (req, res): Promise<any> => {
   const { email, password } = parseBody(loginBodySchema, req);
 
   let user: (UserRow & { password: string | null; verified?: number }) | undefined;
+  let token: string | null = null;
   try {
     [[user]] = await pool.query<(UserRow & { password: string | null; verified?: number })[]>(
       `SELECT BIN_TO_UUID(user_uuid) AS uuid, password, email, time_zone, body_weight_unit, lift_unit, invite_code,
@@ -107,12 +109,12 @@ router.post('/login', async (req, res): Promise<any> => {
       return unverifiedResponse(res, user.email);
     }
     if (!user.invite_code) user.invite_code = await assignMissingInviteCode(user.uuid);
-    await startSession(req, res, user.uuid);
+    token = await startSession(req, res, user.uuid);
   } catch (error) {
     return handleSqlError(error, res);
   }
 
-  res.status(201).json({ message: 'Logged in successfully', data: { user: publicUser(user) } });
+  res.status(201).json({ message: 'Logged in successfully', data: { user: publicUser(user), ...(token ? { token } : {}) } });
 });
 
 function unverifiedResponse(res: Response, email: string) {
@@ -183,9 +185,9 @@ router.post('/invite-code/regenerate', authenticateSession, async (req, res): Pr
   }
 });
 
-// Ends only the session whose cookie this request carries. Idempotent, so a dead cookie can still sign out.
+// Ends only the session this request carries (bearer token first, else cookie). Idempotent, so a dead token can still sign out.
 router.post('/logout', async (req, res): Promise<any> => {
-  const raw = readCookie(req, SESSION_COOKIE);
+  const raw = readBearer(req) ?? readCookie(req, SESSION_COOKIE);
   try {
     if (raw) await endSessionByToken(raw);
   } catch (error) {
@@ -389,42 +391,19 @@ router.get('/google/callback', async (req, res): Promise<any> => {
     if (!identity) return fail('failed');
     if (!identity.emailVerified) return fail('unverified');
 
-    if (oauth.intent === 'reauth') {
-      const session = await sessionFromRequest(req, res);
-      if (!session) return fail('failed');
-      const [[row]] = await pool.query<RowDataPacket[]>(
-        'SELECT google_sub FROM users WHERE user_uuid = UUID_TO_BIN(?)',
-        [session.uuid],
-      );
-      if (!row?.google_sub || row.google_sub !== identity.sub) return fail('failed');
-      await google.markReauthenticated(session.id);
-      return res.redirect(google.frontendPath('/?google=reauthenticated'));
+    const session = oauth.intent === 'reauth' ? await sessionFromRequest(req, res) : null;
+    const outcome = await google.completeIdentity(identity, { intent: oauth.intent, invite: oauth.invite, session });
+    if (outcome.kind === 'failed') return fail('failed');
+    if (outcome.kind === 'reauthenticated') return res.redirect(google.frontendPath('/?google=reauthenticated'));
+    if (outcome.kind === 'invite_required') {
+      await google.storePendingSignup(req, res, identity);
+      return res.redirect(google.frontendPath('/sign-up?google=pending'));
     }
-
-    let uuid: string | undefined = (await google.findUserByGoogleSub(identity.sub))?.uuid;
-    if (!uuid) {
-      const byEmail = await google.findUserByEmail(identity.email);
-      if (byEmail) {
-        if (byEmail.google_sub && byEmail.google_sub !== identity.sub) return fail('failed');
-        await google.linkGoogleToUser(byEmail, identity.sub);
-        uuid = byEmail.uuid;
-      }
+    if (outcome.kind === 'invite_invalid') {
+      await google.storePendingSignup(req, res, identity);
+      return res.redirect(google.frontendPath('/sign-up?google=pending&google_error=invite_invalid'));
     }
-    if (!uuid) {
-      if (oauth.invite) {
-        try {
-          uuid = await google.createGoogleUser(identity, oauth.invite);
-        } catch (error) {
-          if (!(error instanceof google.InvalidInviteError)) throw error;
-          await google.storePendingSignup(req, res, identity);
-          return res.redirect(google.frontendPath('/sign-up?google=pending&google_error=invite_invalid'));
-        }
-      } else {
-        await google.storePendingSignup(req, res, identity);
-        return res.redirect(google.frontendPath('/sign-up?google=pending'));
-      }
-    }
-    await startSession(req, res, uuid);
+    await startSession(req, res, outcome.uuid);
     return res.redirect(google.frontendPath('/'));
   } catch (error) {
     console.error('[auth] google callback failed', error);
@@ -432,10 +411,51 @@ router.get('/google/callback', async (req, res): Promise<any> => {
   }
 });
 
+// Native Google sign-in: the phone sends the ID token from the Google SDK. Stateless, so an
+// invite_required answer is retried with the same idToken plus `invite`.
+router.post('/google/native', async (req, res): Promise<any> => {
+  const { idToken, intent, invite } = parseBody(googleNativeBodySchema, req);
+  const audiences = google.nativeAudiences();
+  if (!audiences.length) return res.status(503).json({ message: 'Sign in with Google is not available' });
+
+  try {
+    const identity = await external().google.verifyIdToken({ idToken, audiences });
+    if (!identity) return res.status(401).json({ message: 'Google sign-in failed. Try again.', code: 'failed' });
+    if (!identity.emailVerified) {
+      return res.status(403).json({ message: 'Your Google email address is not verified', code: 'unverified' });
+    }
+
+    const session = intent === 'reauth' ? await sessionFromRequest(req, res) : null;
+    if (intent === 'reauth' && !session) {
+      return res.status(401).json({ message: 'Unauthorized: sign in required', reason: 'no_session' });
+    }
+    const outcome = await google.completeIdentity(identity, { intent, invite: invite || null, session });
+    switch (outcome.kind) {
+      case 'failed':
+        return res.status(403).json({ message: 'Google sign-in failed. Try again.', code: 'failed' });
+      case 'reauthenticated':
+        return res.status(200).json({ message: 'Confirmed with Google' });
+      case 'invite_required':
+        return res.status(403).json({ message: 'An invite code is required to sign up', code: 'invite_required' });
+      case 'invite_invalid':
+        return res.status(400).json({ message: INVALID_INVITE, code: 'invite_invalid', fieldErrors: { invite: INVALID_INVITE } });
+    }
+    const user = await loadUser(outcome.uuid);
+    const token = await startSession(req, res, outcome.uuid);
+    return res.status(outcome.created ? 201 : 200).json({
+      message: outcome.created ? 'User successfully created' : 'Logged in successfully',
+      data: { user: publicUser(user!), ...(token ? { token } : {}) },
+    });
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
+});
+
 // Finishes a Google sign-up that arrived without a valid invite code.
 router.post('/google/complete', async (req, res): Promise<any> => {
   const { inviteCode } = parseBody(googleCompleteBodySchema, req);
   let user: UserRow | undefined;
+  let token: string | null = null;
   try {
     const pending = await google.readPendingSignup(req);
     if (!pending) {
@@ -455,12 +475,12 @@ router.post('/google/complete', async (req, res): Promise<any> => {
     await google.deletePendingSignup(pending.tokenHash);
     google.clearPendingCookie(req, res);
     user = await loadUser(uuid);
-    await startSession(req, res, uuid);
+    token = await startSession(req, res, uuid);
   } catch (error) {
     if (error instanceof ValidationError) throw error;
     return handleSqlError(error, res);
   }
-  res.status(201).json({ message: 'User successfully created', data: { user: publicUser(user!) } });
+  res.status(201).json({ message: 'User successfully created', data: { user: publicUser(user!), ...(token ? { token } : {}) } });
 });
 
 export default router;

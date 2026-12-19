@@ -66,6 +66,8 @@ export interface GoogleAuthService {
   authorizationUrl(input: { state: string; codeChallenge: string; redirectUri: string; prompt?: string }): string;
   /** The verified ID token claims, or null when Google rejects the code or the token fails its checks. */
   exchangeCode(input: { code: string; codeVerifier: string; redirectUri: string }): Promise<GoogleIdentity | null>;
+  /** Verifies an ID token minted on a phone (Google tokeninfo): issuer, expiry and `aud` in `audiences`. Null on any failure. */
+  verifyIdToken(input: { idToken: string; audiences: string[] }): Promise<GoogleIdentity | null>;
 }
 
 export interface EmailMessage {

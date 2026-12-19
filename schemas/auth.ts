@@ -43,3 +43,9 @@ export const resetPasswordBodySchema = z.object({
   token: z.string().min(1, 'Reset link is invalid').max(200, 'Reset link is invalid'),
   newPassword: newPasswordSchema,
 });
+
+export const googleNativeBodySchema = z.object({
+  idToken: z.string().min(1, 'Google ID token is required').max(8192, 'Google ID token is invalid'),
+  intent: z.enum(['signin', 'signup', 'reauth']).default('signin'),
+  invite: z.string().trim().max(32).optional(),
+});

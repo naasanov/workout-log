@@ -46,7 +46,19 @@ export function setFakeGoogleIdentity(identity: Partial<GoogleIdentity> | null):
   fakeGoogleIdentity = identity ? { ...DEFAULT_FAKE_GOOGLE_IDENTITY, ...identity } : null;
 }
 
+/** The ID token the fake native verifier accepts without scripting; it yields the current fake identity. */
+export const FAKE_NATIVE_ID_TOKEN = 'fake-native-id-token';
+
+// idToken -> claims the fake verifier returns; `aud` is checked against the allowed audiences like the real one.
+const fakeNativeTokens = new Map<string, { identity: GoogleIdentity; aud: string | null }>();
+
+/** Scripts what an ID token verifies to. aud null means "the first allowed audience". */
+export function setFakeGoogleNativeToken(idToken: string, identity: Partial<GoogleIdentity> = {}, aud: string | null = null): void {
+  fakeNativeTokens.set(idToken, { identity: { ...DEFAULT_FAKE_GOOGLE_IDENTITY, ...identity }, aud });
+}
+
 export function resetFakeGoogle(): void {
+  fakeNativeTokens.clear();
   fakeGoogleIdentity = null;
   fakeGoogleCodes.clear();
 }
@@ -136,6 +148,13 @@ export const fakeExternals: Externals = {
       if (challenge !== undefined && createHash('sha256').update(codeVerifier).digest('base64url') !== challenge) return null;
       if (challenge === undefined && !code.startsWith('fake-code')) return null;
       return currentFakeGoogleIdentity();
+    },
+    verifyIdToken: async ({ idToken, audiences }) => {
+      const scripted = fakeNativeTokens.get(idToken);
+      if (!scripted && idToken !== FAKE_NATIVE_ID_TOKEN) return null;
+      const aud = scripted ? scripted.aud ?? audiences[0] : audiences[0];
+      if (!aud || !audiences.includes(aud)) return null;
+      return scripted ? scripted.identity : currentFakeGoogleIdentity();
     },
   },
   email: {

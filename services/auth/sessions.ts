@@ -7,6 +7,9 @@ import pool from '../../database';
 // How long an unused session stays valid. Using a session pushes this forward.
 export const SESSION_IDLE_DAYS = 90;
 export const SESSION_COOKIE = 'peak_session';
+// Native clients opt in to a body token with `X-Peak-Client: native` and receive rotated tokens in this header.
+export const NATIVE_CLIENT_HEADER = 'x-peak-client';
+export const SESSION_TOKEN_HEADER = 'X-Peak-Session-Token';
 // Writes to last_used_at/expires_at happen at most this often per session.
 const TOUCH_INTERVAL_SECONDS = 60 * 60;
 // A session's token rotates at most this often, on use.
@@ -51,6 +54,22 @@ export function cookieAttributes(req: Request) {
   return { httpOnly: true, secure: !local, sameSite: 'lax' as const, path: '/' };
 }
 
+/** The token from `Authorization: Bearer <token>`, or undefined for a missing or non-bearer header. */
+export function readBearer(req: Request): string | undefined {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '');
+  return match?.[1];
+}
+
+export function isNativeClient(req: Request): boolean {
+  return String(req.headers[NATIVE_CLIENT_HEADER] ?? '').toLowerCase() === 'native';
+}
+
+/** Hands a rotated token to the client the way it sent its session: header for bearer requests, cookie otherwise. */
+function deliverToken(req: Request, res: Response, raw: string): void {
+  if (readBearer(req)) res.setHeader(SESSION_TOKEN_HEADER, raw);
+  else setSessionCookie(req, res, raw);
+}
+
 export function setSessionCookie(req: Request, res: Response, raw: string): void {
   res.cookie(SESSION_COOKIE, raw, { ...cookieAttributes(req), maxAge: SESSION_IDLE_DAYS * 24 * 60 * 60 * 1000 });
 }
@@ -90,10 +109,15 @@ export async function createSession(uuid: string, userAgent: string | undefined)
   return { id: result.insertId, raw };
 }
 
-/** Creates a session and sets its cookie: the one call every sign-in path makes. */
-export async function startSession(req: Request, res: Response, uuid: string): Promise<void> {
+/**
+ * Creates a session: the one call every sign-in path makes. Native clients (X-Peak-Client: native)
+ * get the raw token back to put in the response body and no cookie; everyone else gets the cookie and null.
+ */
+export async function startSession(req: Request, res: Response, uuid: string): Promise<string | null> {
   const { raw } = await createSession(uuid, req.headers['user-agent']);
+  if (isNativeClient(req)) return raw;
   setSessionCookie(req, res, raw);
+  return null;
 }
 
 /** Deletes the session a raw token belongs to (current or in its rotation grace). */
@@ -151,13 +175,14 @@ export async function resolveSession(req: Request, res: Response, raw: string): 
         [hashToken(next), SESSION_IDLE_DAYS, row.id, hash],
       );
       // Zero rows means a parallel request rotated first; it sets the cookie.
-      if (result.affectedRows === 1) setSessionCookie(req, res, next);
+      if (result.affectedRows === 1) deliverToken(req, res, next);
     } else if (row.since_used >= TOUCH_INTERVAL_SECONDS) {
       await pool.query(
         `UPDATE sessions SET last_used_at = NOW(), expires_at = DATE_ADD(NOW(), INTERVAL ? DAY) WHERE id = ?`,
         [SESSION_IDLE_DAYS, row.id],
       );
-      setSessionCookie(req, res, raw);
+      // A bearer token is unchanged by a renewal; only the cookie's lifetime needs extending.
+      if (!readBearer(req)) setSessionCookie(req, res, raw);
     }
   } catch (error) {
     console.error('[auth] session renewal failed', error);
@@ -178,7 +203,7 @@ async function reissueLostRotation(req: Request, res: Response, sessionId: numbe
        WHERE id = ? AND previous_token_hash = ?`,
       [hashToken(next), SESSION_IDLE_DAYS, sessionId, previousHash],
     );
-    if (result.affectedRows === 1) setSessionCookie(req, res, next);
+    if (result.affectedRows === 1) deliverToken(req, res, next);
   } catch (error) {
     console.error('[auth] session reissue failed', error);
   }
@@ -210,8 +235,13 @@ async function sessionFromLegacyCookie(req: Request, res: Response): Promise<Res
   return { id, uuid: row.uuid };
 }
 
-/** The signed-in session for a request, or null. Throws on a database failure. */
+/**
+ * The signed-in session for a request, or null. Throws on a database failure.
+ * An Authorization bearer token wins over the cookie and is never retried against it.
+ */
 export async function sessionFromRequest(req: Request, res: Response): Promise<ResolvedSession | null> {
+  const bearer = readBearer(req);
+  if (bearer) return resolveSession(req, res, bearer);
   const raw = readCookie(req, SESSION_COOKIE);
   if (raw) {
     const session = await resolveSession(req, res, raw);
