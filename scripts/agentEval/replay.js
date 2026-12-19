@@ -21,6 +21,15 @@ const DEFAULT_FAKE_SCRIPT = [
 ];
 
 /** Runs one case and returns its timing record; never throws. */
+// Stored parts reference OpenAI items in production's project, which the eval key cannot read, so
+// replays send every part inline. Production keeps the references for its recent turns.
+function withoutStoredItemRefs(messages) {
+  return (messages ?? []).map((message) => ({
+    ...message,
+    parts: (message.parts ?? []).map(({ providerMetadata, callProviderMetadata, resultProviderMetadata, ...rest }) => rest),
+  }));
+}
+
 async function replayCase(testCase, { streamChat, model, effort, fakeScript, setFakeScript }) {
   if (setFakeScript) setFakeScript(fakeScript);
   const modelCalls = [];
@@ -57,7 +66,7 @@ async function replayCase(testCase, { streamChat, model, effort, fakeScript, set
       selectedDate: ctx.selectedDate ?? ctx.today,
       tab: ctx.tab ?? undefined,
       focusedResource: ctx.focusedResource ?? undefined,
-      messages: testCase.messages,
+      messages: withoutStoredItemRefs(testCase.messages),
       effort: effort ?? ctx.effort ?? 'medium',
       timing,
     });
