@@ -115,6 +115,48 @@ async function fetchIngredients(entryId: number): Promise<IngredientRow[]> {
   return rows as IngredientRow[];
 }
 
+/**
+ * The ingredient tables share one column list; only the parent key differs.
+ * Each target names its own table and parent column explicitly.
+ */
+const INGREDIENT_TARGETS = {
+  entry: { table: 'food_entry_ingredients', parentCol: 'entry_id' },
+  customFood: { table: 'custom_food_ingredients', parentCol: 'custom_food_id' },
+} as const;
+
+const INGREDIENT_COLUMNS = [
+  'name', 'grams', 'source', 'source_ref', 'calories', 'protein_g', 'carbs_g', 'fat_g',
+  'fiber_g', 'sugar_g', 'sodium_mg', 'serving_qty', 'serving_label',
+] as const;
+
+/** Row values in INGREDIENT_COLUMNS order; optional fields coerce to null because mysql2 rejects undefined. */
+function ingredientValues(ing: IngredientInputSchema): unknown[] {
+  return [
+    ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
+    ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
+    ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
+    ing.serving_qty ?? null, ing.serving_label ?? null,
+  ];
+}
+
+/** Insert every ingredient row for one parent (entry or custom food) in a single statement. */
+async function insertIngredientRows(
+  conn: PoolConnection,
+  target: keyof typeof INGREDIENT_TARGETS,
+  parentId: number,
+  ingredients: IngredientInputSchema[],
+): Promise<void> {
+  if (ingredients.length === 0) return;
+  const { table, parentCol } = INGREDIENT_TARGETS[target];
+  const rowPlaceholders = `(${['?', ...INGREDIENT_COLUMNS.map(() => '?')].join(', ')})`;
+  const values = ingredients.flatMap((ing) => [parentId, ...ingredientValues(ing)]);
+  await conn.query(
+    `INSERT INTO ${table} (${[parentCol, ...INGREDIENT_COLUMNS].join(', ')})
+     VALUES ${ingredients.map(() => rowPlaceholders).join(', ')}`,
+    values,
+  );
+}
+
 /** Day view: overall totals + entries (each with ingredients) for one local date. */
 export async function getDay(userUuid: string, date: string): Promise<DayResponse> {
   const [entryRows] = await pool.query<RowDataPacket[]>(
@@ -201,7 +243,7 @@ async function insertEntry(conn: PoolConnection, userUuid: string, input: EntryI
     `INSERT INTO food_entries
        (user_uuid, date, meal, name, source, calories, protein_g, carbs_g, fat_g,
         fiber_g, sugar_g, sodium_mg, barcode, raw_llm_json, from_custom_food_id)
-     VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+     VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       userUuid,
       input.localDate,
@@ -216,30 +258,14 @@ async function insertEntry(conn: PoolConnection, userUuid: string, input: EntryI
       totals.sugar_g,
       totals.sodium_mg,
       input.barcode ?? null,
+      // raw_llm_json is a JSON column; mysql2 would expand a bare object into SQL, so it is stringified.
+      input.raw_llm_json == null ? null : JSON.stringify(input.raw_llm_json),
       input.from_custom_food_id ?? null,
     ],
   );
   const entryId = result.insertId;
 
-  if (input.ingredients.length > 0) {
-    const placeholders = input.ingredients.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
-    const values: unknown[] = [];
-    for (const ing of input.ingredients) {
-      // why `?? null` on grams: a serving-basis row has grams === undefined
-      // (zod's .optional()) OR null; mysql2 errors (or silently mis-binds)
-      // on `undefined` params, so this must be coerced explicitly rather
-      // than passed through as-is.
-      values.push(entryId, ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
-        ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
-        ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
-        ing.serving_qty ?? null, ing.serving_label ?? null);
-    }
-    await conn.query(
-      `INSERT INTO food_entry_ingredients (entry_id, name, grams, source, source_ref, calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, serving_qty, serving_label)
-       VALUES ${placeholders}`,
-      values,
-    );
-  }
+  await insertIngredientRows(conn, 'entry', entryId, input.ingredients);
 
   return entryId;
 }
@@ -302,22 +328,7 @@ export async function updateEntry(
 
     await conn.query(`DELETE FROM food_entry_ingredients WHERE entry_id = ?`, [id]);
 
-    if (input.ingredients.length > 0) {
-      const placeholders = input.ingredients.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
-      const values: unknown[] = [];
-      for (const ing of input.ingredients) {
-        // why `?? null` on grams: see createEntry above — undefined breaks mysql2.
-        values.push(id, ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
-          ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
-          ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
-          ing.serving_qty ?? null, ing.serving_label ?? null);
-      }
-      await conn.query(
-        `INSERT INTO food_entry_ingredients (entry_id, name, grams, source, source_ref, calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, serving_qty, serving_label)
-         VALUES ${placeholders}`,
-        values,
-      );
-    }
+    await insertIngredientRows(conn, 'entry', id, input.ingredients);
     return true;
   });
 
@@ -714,25 +725,7 @@ async function upsertChildren(
   resolvedServings: CustomFoodInput['servings'],
 ): Promise<void> {
   await conn.query(`DELETE FROM custom_food_ingredients WHERE custom_food_id = ?`, [customFoodId]);
-  if (input.ingredients.length > 0) {
-    const placeholders = input.ingredients.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
-    const values: unknown[] = [];
-    for (const ing of input.ingredients) {
-      // why `?? null` on grams: see createEntry in this file — undefined breaks mysql2.
-      values.push(
-        customFoodId, ing.name, ing.grams ?? null, ing.source, ing.source_ref ?? null,
-        ing.calories, ing.protein_g, ing.carbs_g, ing.fat_g,
-        ing.fiber_g ?? null, ing.sugar_g ?? null, ing.sodium_mg ?? null,
-        ing.serving_qty ?? null, ing.serving_label ?? null,
-      );
-    }
-    await conn.query(
-      `INSERT INTO custom_food_ingredients
-         (custom_food_id, name, grams, source, source_ref, calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, serving_qty, serving_label)
-       VALUES ${placeholders}`,
-      values,
-    );
-  }
+  await insertIngredientRows(conn, 'customFood', customFoodId, input.ingredients);
 
   await conn.query(`DELETE FROM custom_food_servings WHERE custom_food_id = ?`, [customFoodId]);
   if (resolvedServings.length > 0) {
