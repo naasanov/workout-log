@@ -27,4 +27,4 @@ This repo is public: no secrets, emails, user data or private ops details. Perso
 - [Changelog on merge](changelog-on-merge.md) — ship the changelog entry with user-visible work, unasked
 - [Impactful tech debt](tech-debt-should-be-impactful.md) — tech-debt picks must prevent real future problems
 - [Assistant proposal confirm paths](assistant-proposal-confirm-paths.md) — food proposals confirm via EntryEditor, not MutationProposalCard
-- [Box test DB shared with overhaul](box-test-db-shared-with-overhaul.md) — 22 admin usage tests fail on master when the shared schema has overhaul migrations
+- [Box test DB and overhaul migrations](box-test-db-shared-with-overhaul.md) — test schemas are per checkout; 22 admin usage tests fail on a schema with overhaul migration 033

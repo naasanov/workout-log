@@ -25,4 +25,14 @@ function getConnectionConfig(env = process.env) {
   };
 }
 
-module.exports = { getConnectionConfig };
+// Server-level connection (no database selected) for creating and dropping schemas.
+function getAdminConfig(env = process.env) {
+  return {
+    host: env.DB_HOST,
+    port: env.DB_PORT ? parseInt(env.DB_PORT, 10) : 3306,
+    user: env.DB_USERNAME,
+    password: env.DB_PASSWORD,
+  };
+}
+
+module.exports = { getConnectionConfig, getAdminConfig };
