@@ -136,7 +136,7 @@ Parallel group 6A
 - **Habits in the assistant:** decided 2026-12-12: the assistant drops habit proposals along with the habits UI (see 4.5).
 - **Visual direction (decided 2026-12-18 in chat):** a fresh look, not based on today's styling, with a darkish green as the main color; light and dark mode both supported (follow the phone's setting). Applies to 1.1 to 1.3. Still open from decision set d20261213-eb646f: how long an idle sign-in lasts (2.1 uses 90 days until answered).
 - **Emails in public feedback issues (found 2026-12-17):** prod's feedback route writes the submitter's full email into the issue body on the public repo; 187 issues expose 5 distinct addresses. Fixed on the overhaul branch in 2.6; prod keeps doing it until cutover or a master fix. Scrubbing the existing issues needs the owner's go-ahead.
-- **Feedback token:** the feedback GitHub token expires 2026-12-23, after which feedback submissions fail.
+- **Feedback token:** rotated 2026-12-19 on prod, staging and the review app (fine-grained, issues only); expires 2027-12-19. Box copy: PEAK_FEEDBACK_GITHUB_TOKEN.
 - **Image redaction job:** the owner believes it is still in Heroku Scheduler (2026-12-12); 0.3's cleanup job is a chance to confirm.
 
 ## 0.1 audit (2026-12-12)
