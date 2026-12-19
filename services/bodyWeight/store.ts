@@ -59,7 +59,7 @@ export async function listEntries(
     `SELECT id, weight, date
      FROM body_weight
      WHERE ${conditions.join(' AND ')}
-     ORDER BY date ASC`,
+     ORDER BY date ASC, id ASC`,
     params,
   );
   return data as BodyWeightEntry[];
