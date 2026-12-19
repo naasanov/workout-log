@@ -1,0 +1,5 @@
+# pnpm settings only. With no `packages` list, app/ stays a separate project.
+# React Native tooling expects a flat node_modules.
+nodeLinker: hoisted
+allowBuilds:
+  esbuild: true

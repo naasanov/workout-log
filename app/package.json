@@ -1,0 +1,40 @@
+{
+  "name": "peak-app",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "packageManager": "pnpm@12.15.0",
+  "scripts": {
+    "start": "expo start",
+    "web": "expo start --web",
+    "typecheck": "tsgo --noEmit",
+    "build:web": "expo export --platform web",
+    "e2e:install": "playwright install chromium-headless-shell",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
+    "@expo/vector-icons": "^15.1.1",
+    "expo": "~58.1.4",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.1.1",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4",
+    "react-native-worklets": "0.13.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/react": "~19.3.0",
+    "@typescript/native-preview": "^7.0.0-dev.20260617.2",
+    "typescript": "~6.0.3"
+  }
+}

@@ -123,3 +123,43 @@ jobs:
             client/test-results/artifacts
             client/test-results/*.log
           retention-days: 7
+
+  app:
+    name: Expo app (typecheck, web build, Playwright)
+    runs-on: ubuntu-24.04  # Playwright 1.66 has no browsers for 26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: Install app dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck app
+        run: pnpm run typecheck
+      - name: Build web export
+        run: pnpm run build:web
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-app-${{ runner.os }}-${{ hashFiles('app/pnpm-lock.yaml') }}
+      - name: Install headless Chromium
+        run: pnpm run e2e:install
+      - name: Run Playwright suite
+        run: pnpm run e2e
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-showcase-screenshots
+          path: /tmp/peak-showcase-shots
+          retention-days: 7

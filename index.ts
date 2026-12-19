@@ -1,5 +1,6 @@
 import express from "express";
 import path from 'path';
+import fs from 'fs';
 import dotenv from "dotenv";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -26,6 +27,7 @@ dotenv.config();
 
 const app = express();
 const clientBuildDir = path.join(__dirname, "..", "client", "build");
+const nextBuildDir = path.join(__dirname, "..", "app", "dist");
 // Ahead of everything else so a www.peakhq.me request never reaches static
 // files, cookies, or CORS under the wrong origin.
 app.use(redirectWwwToApex);
@@ -42,6 +44,13 @@ app.use(cors({
     optionsSuccessStatus: 200
 }))
 app.use(express.static(clientBuildDir))
+// The Expo web build is served under /next with an SPA fallback; a missing build is skipped.
+if (fs.existsSync(path.join(nextBuildDir, "index.html"))) {
+    app.use("/next", express.static(nextBuildDir));
+    app.get(/^\/next(\/|$)/, (req, res) => {
+        res.sendFile(path.join(nextBuildDir, "index.html"));
+    });
+}
 
 app.use('/api/auth', auth);
 app.use('/api/users', users);

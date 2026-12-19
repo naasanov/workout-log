@@ -1,17 +1,23 @@
 # workout-log
 
-Express + TypeScript + MySQL server at the repo root, React + Vite client under `client/`.
-They are **separate pnpm projects**, not a workspace: the client has its own `package.json`,
-`pnpm-lock.yaml` and `node_modules`, and Heroku installs it independently (`heroku-postbuild`).
+Express + TypeScript + MySQL server at the repo root, React + Vite client under `client/`, and the
+new Expo (React Native) app under `app/`, which replaces `client/` at cutover and is served under
+`/next` until then. They are **separate pnpm projects**, not a workspace: each has its own
+`package.json`, `pnpm-lock.yaml` and `node_modules`, and Heroku installs each independently
+(`heroku-postbuild`).
 
-Every fresh clone or worktree installs both before anything else:
+Every fresh clone or worktree installs all three before anything else:
 
 ```
 pnpm install --frozen-lockfile
 (cd client && pnpm install --frozen-lockfile)
+(cd app && pnpm install --frozen-lockfile)
 ```
 
-The pnpm version is pinned by `packageManager`; keep it the same in both `package.json` files.
+The Expo app's checks run from `app/`: `pnpm run typecheck`, `pnpm run build:web`, `pnpm run e2e`
+(Playwright against the web export). It may import `shared/pure/` at runtime, like the client.
+
+The pnpm version is pinned by `packageManager`; keep it the same in every `package.json`.
 Each project's `pnpm-workspace.yaml` holds pnpm settings only. A new dependency with a build
 script fails the install until it is listed under `allowBuilds` there.
 
