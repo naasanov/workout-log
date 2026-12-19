@@ -44,6 +44,8 @@ async function replayCase(testCase, { streamChat, model, effort, fakeScript, set
         durationMs: Math.round(performance.now() - startedAt),
         inputTokens: event.usage?.inputTokens ?? null,
         outputTokens: event.usage?.outputTokens ?? null,
+        cachedInputTokens: event.usage?.inputTokenDetails?.cacheReadTokens ?? event.usage?.cachedInputTokens ?? null,
+        reasoningTokens: event.usage?.outputTokenDetails?.reasoningTokens ?? event.usage?.reasoningTokens ?? null,
       });
     },
     onToolExecutionEnd: (event) => {
