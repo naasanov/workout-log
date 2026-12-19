@@ -26,7 +26,7 @@ type Props = {
 
 /** Absolute overlay for the screen root. A bottom sheet at 92% height on phones, a 440px right panel from 900px wide. It is never draggable. */
 export function AssistantSheet({ open, onClose, messages = SAMPLE_TRANSCRIPT, loading, testID = 'assistant' }: Props) {
-  const { colors, radii, elevation } = useTheme();
+  const { colors, radii, sizes, elevation } = useTheme();
   const insets = useSafeAreaInsets();
   const desktop = useIsDesktop();
   const { height } = useWindowDimensions();
@@ -54,7 +54,7 @@ export function AssistantSheet({ open, onClose, messages = SAMPLE_TRANSCRIPT, lo
 
   if (!rendered) return null;
 
-  const travel = desktop ? 460 : height;
+  const travel = desktop ? sizes.assistantPanelWidth + 20 : height;
   return (
     <View testID={`${testID}-root`} pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 200 }}>
       {!desktop ? (
@@ -67,7 +67,7 @@ export function AssistantSheet({ open, onClose, messages = SAMPLE_TRANSCRIPT, lo
         accessibilityViewIsModal={!desktop}
         style={[
           desktop
-            ? { position: 'absolute', top: 0, bottom: 0, right: 0, width: 440, borderLeftWidth: 1, borderColor: colors.border }
+            ? { position: 'absolute', top: 0, bottom: 0, right: 0, width: sizes.assistantPanelWidth, borderLeftWidth: 1, borderColor: colors.border }
             : { position: 'absolute', left: 0, right: 0, bottom: 0, height: Math.round(height * 0.92), borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl },
           { backgroundColor: colors.surface, overflow: 'hidden', transform: [desktop ? { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [travel, 0] }) } : { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [travel, 0] }) }] },
           elevation('high'),

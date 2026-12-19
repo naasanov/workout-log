@@ -1,7 +1,7 @@
 import { View } from 'react-native';
 import { AssistantButton, TabBar, Text } from '@/components';
 import { PhoneFrame } from '../ui';
-import { StackPills, TrayPill, WorkoutPill } from '../pillShapes';
+import { PillStrip as StackPills, TrayPill, WorkoutPill } from '@/components/domain/Pills';
 import { useTheme } from '@/theme';
 import { useShowcase } from '../context';
 
@@ -18,7 +18,7 @@ function FakeContent() {
 
 function Option({ id, title, note, children }: { id: string; title: string; note: string; children: React.ReactNode }) {
   return (
-    <View testID={`stack-${id}`} style={{ gap: 8, flexGrow: 1, flexBasis: 320, maxWidth: 360 }}>
+    <View testID={`stack-${id}`} style={{ gap: 8, flexGrow: 1, flexBasis: 280, maxWidth: 360 }}>
       <Text variant="bodyStrong">{title}</Text>
       <Text variant="caption" color="textMuted">
         {note}
@@ -40,8 +40,8 @@ export function BottomStacking() {
               <AssistantButton onPress={openAssistant} testID="stack-a-assistant" />
             </View>
             <StackPills>
-              <WorkoutPill />
-              <TrayPill />
+              <WorkoutPill elapsed="32:10" sets={6} name="Push" />
+              <TrayPill count={3} kcal={640} />
             </StackPills>
             <TabBar active="workouts" safeArea={false} testID="stack-a-tabs" />
           </View>
@@ -52,8 +52,8 @@ export function BottomStacking() {
           <FakeContent />
           <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
-              <WorkoutPill compact />
-              <TrayPill compact />
+              <WorkoutPill elapsed="32:10" sets={6} compact />
+              <TrayPill count={3} kcal={640} compact />
               <View style={{ flex: 1 }} />
               <AssistantButton onPress={openAssistant} testID="stack-b-assistant" />
             </View>
@@ -66,8 +66,8 @@ export function BottomStacking() {
           <FakeContent />
           <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
             <View style={{ alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
-              <WorkoutPill />
-              <TrayPill />
+              <WorkoutPill elapsed="32:10" sets={6} name="Push" />
+              <TrayPill count={3} kcal={640} />
             </View>
             <View style={{ position: 'absolute', right: 16, bottom: 36, zIndex: 2 }}>
               <AssistantButton onPress={openAssistant} testID="stack-c-assistant" />

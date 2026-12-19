@@ -98,6 +98,7 @@ export const sizes = {
   topBarHeight: 56,
   inputHeight: 48,
   desktopBreakpoint: 900,
+  assistantPanelWidth: 440,
   contentMaxWidth: 720,
 } as const;
 

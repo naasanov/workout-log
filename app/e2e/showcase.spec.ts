@@ -37,7 +37,7 @@ for (const scheme of ['light', 'dark'] as const) {
           await section.screenshot({ path: `${SHOTS}/${info.project.name}-${scheme}-section-${id}.png` });
         }
       }
-      await expect(page.getByText('Coming in a later task').first()).toBeAttached();
+      await expect(page.getByText(/Coming in a later task/)).toHaveCount(0);
       await expect(page.getByTestId('shared-pure-demo')).toHaveText('185 lb is 83.9 kg');
     });
 

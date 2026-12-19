@@ -1,5 +1,5 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { Platform, useColorScheme } from 'react-native';
 import { darkPalette, elevations, lightPalette, radii, sizes, spacing, typeScale, type ColorScheme, type ElevationLevel, type Palette } from './tokens';
 
 export type Theme = {
@@ -31,6 +31,12 @@ export function ThemeProvider({ override, children }: { override?: ColorScheme |
   const system = useColorScheme();
   const scheme: ColorScheme = override ?? (system === 'dark' ? 'dark' : 'light');
   const theme = useMemo(() => buildTheme(scheme), [scheme]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    // The page behind the app (overscroll, short pages) follows the theme, not the browser default.
+    for (const el of [document.documentElement, document.body]) el.style.backgroundColor = theme.colors.background;
+    document.documentElement.style.colorScheme = scheme;
+  }, [scheme, theme]);
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
 

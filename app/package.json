@@ -15,6 +15,9 @@
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
     "@expo/vector-icons": "^15.1.1",
+    "d3-array": "^3.2.5",
+    "d3-scale": "^4.0.3",
+    "d3-shape": "^3.2.1",
     "expo": "~58.1.4",
     "expo-constants": "~58.0.16",
     "expo-linking": "~58.0.17",
@@ -33,6 +36,9 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/d3-array": "^3.2.2",
+    "@types/d3-scale": "^4.0.9",
+    "@types/d3-shape": "^3.2.0",
     "@types/react": "~19.3.0",
     "@typescript/native-preview": "^7.0.0-dev.20260617.2",
     "typescript": "~6.0.3"
