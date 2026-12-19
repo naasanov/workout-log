@@ -50,6 +50,17 @@ router.post('/:movementId/move', async (req, res): Promise<any> => {
     res.status(200).json({ data: { movementId, sectionId, position: data.position }, message: `Successfully moved movement with id ${movementId}` });
 })
 
+// Restores a soft-deleted exercise at its old position
+router.post('/:movementId/restore', async (req, res): Promise<any> => {
+    const { movementId } = parseParams(movementParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.restoreMovement(uuid, String(movementId));
+    if (!data) {
+        return res.status(404).json({ message: `No deleted movement with id ${movementId}` });
+    }
+    res.status(200).json({ data, message: `Successfully restored movement with id ${movementId}` });
+})
+
 // POST
 router.post('/:sectionId', async (req, res): Promise<any> => {
     const label = req.body.label;

@@ -81,7 +81,8 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
         // under the `vh.reps IS NOT NULL` condition added below.
         : 'vh.weight * (1 + vh.reps / 30.0)';
 
-      const conditions = ['vh.variation_id = ?', 's.user_uuid = UUID_TO_BIN(?)', 'vh.weight IS NOT NULL'];
+      const conditions = ['vh.variation_id = ?', 's.user_uuid = UUID_TO_BIN(?)', 'vh.weight IS NOT NULL',
+        'v.deleted_at IS NULL', 'm.deleted_at IS NULL', 's.deleted_at IS NULL'];
       if (parsed.field !== 'weight') conditions.push('vh.reps IS NOT NULL');
 
       return {

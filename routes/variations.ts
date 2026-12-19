@@ -40,6 +40,17 @@ router.post('/:variationId/move', async (req, res): Promise<any> => {
     res.status(200).json({ data: { variationId, movementId, position: data.position }, message: `Successfully moved variation with id ${variationId}` });
 })
 
+// Restores a soft-deleted variation at its old position
+router.post('/:variationId/restore', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.restoreVariation(uuid, String(variationId));
+    if (!data) {
+        return res.status(404).json({ message: `No deleted variation with id ${variationId}` });
+    }
+    res.status(200).json({ data, message: `Successfully restored variation with id ${variationId}` });
+})
+
 // POST
 router.post('/:movementId', async (req, res): Promise<any> => {
     const movementId = req.params.movementId;

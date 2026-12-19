@@ -68,25 +68,25 @@ export async function buildExport(uuid: string) {
   );
 
   const sections = await rows(
-    `SELECT section_id AS sectionId, label, is_open AS isOpen FROM sections WHERE ${byUser} ORDER BY section_id`,
+    `SELECT section_id AS sectionId, label, is_open AS isOpen FROM sections WHERE ${byUser} AND deleted_at IS NULL ORDER BY section_id`,
     uuid,
   );
   const movements = await rows(
     `SELECT m.movement_id AS movementId, m.section_id AS sectionId, m.label
-     FROM movements m JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY m.movement_id`,
+     FROM movements m JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY m.movement_id`,
     uuid,
   );
   const variations = await rows(
     `SELECT v.variation_id AS variationId, v.movement_id AS movementId, v.label, v.weight, v.reps, v.date, v.notes
      FROM variations v JOIN movements m ON m.movement_id = v.movement_id
-     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY v.variation_id`,
+     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY v.variation_id`,
     uuid,
   );
   const history = await rows(
     `SELECT h.variation_id AS variationId, h.weight, h.reps, h.date
      FROM variation_history h JOIN variations v ON v.variation_id = h.variation_id
      JOIN movements m ON m.movement_id = v.movement_id
-     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} ORDER BY h.history_id`,
+     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY h.history_id`,
     uuid,
   );
   const historyByVariation = new Map<number, RowDataPacket[]>();

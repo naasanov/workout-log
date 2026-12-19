@@ -27,10 +27,10 @@ async function writePositions(conn: PoolConnection, level: Level, ids: number[])
     }
 }
 
-/** Child ids of one parent in display order, row-locked. */
+/** Live child ids of one parent in display order, row-locked. */
 async function lockedChildren(conn: PoolConnection, level: Level, where: string, param: string | number): Promise<number[]> {
     const [rows] = await conn.query<RowDataPacket[]>(
-        `SELECT ${level.idCol} AS id FROM ${level.table} WHERE ${where} ORDER BY position, ${level.idCol} FOR UPDATE`,
+        `SELECT ${level.idCol} AS id FROM ${level.table} WHERE ${where} AND deleted_at IS NULL ORDER BY position, ${level.idCol} FOR UPDATE`,
         [param],
     );
     return rows.map(r => r.id as number);
@@ -84,7 +84,7 @@ export async function reorderVariations(uuid: string, movementId: number, ids: n
 
 async function lockOwnedSection(conn: PoolConnection, uuid: string, sectionId: number): Promise<boolean> {
     const [rows] = await conn.query<RowDataPacket[]>(
-        'SELECT 1 FROM sections WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) FOR UPDATE',
+        'SELECT 1 FROM sections WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL FOR UPDATE',
         [sectionId, uuid],
     );
     return rows.length > 0;
@@ -95,6 +95,7 @@ async function lockOwnedMovement(conn: PoolConnection, uuid: string, movementId:
         SELECT m.section_id FROM movements m
         JOIN sections s ON s.section_id = m.section_id
         WHERE m.movement_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+            AND m.deleted_at IS NULL AND s.deleted_at IS NULL
         FOR UPDATE
     `, [movementId, uuid]);
     return rows.length > 0 ? { sectionId: rows[0].section_id as number } : null;
@@ -138,6 +139,7 @@ export async function moveVariation(uuid: string, variationId: number, movementI
             JOIN movements m ON m.movement_id = v.movement_id
             JOIN sections s ON s.section_id = m.section_id
             WHERE v.variation_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+                AND v.deleted_at IS NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL
             FOR UPDATE
         `, [variationId, uuid]);
         if (rows.length === 0 || !(await lockOwnedMovement(conn, uuid, movementId))) return null;
@@ -182,6 +184,7 @@ export async function groupMovements(uuid: string, input: GroupInput): Promise<G
             SELECT m.movement_id, m.label, m.section_id FROM movements m
             JOIN sections s ON s.section_id = m.section_id
             WHERE m.movement_id IN (?) AND s.user_uuid = UUID_TO_BIN(?)
+                AND m.deleted_at IS NULL AND s.deleted_at IS NULL
             FOR UPDATE
         `, [wanted, uuid]);
         if (found.length !== wanted.length) return null;
@@ -218,7 +221,7 @@ export async function groupMovements(uuid: string, input: GroupInput): Promise<G
         for (const sourceId of movementIds) {
             const exerciseName = byId.get(sourceId)!.label as string;
             const [variations] = await conn.query<RowDataPacket[]>(
-                'SELECT variation_id, label FROM variations WHERE movement_id = ? ORDER BY position, variation_id FOR UPDATE',
+                'SELECT variation_id, label FROM variations WHERE movement_id = ? AND deleted_at IS NULL ORDER BY position, variation_id FOR UPDATE',
                 [sourceId],
             );
             for (const v of variations) {

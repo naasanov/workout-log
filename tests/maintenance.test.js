@@ -188,6 +188,7 @@ test('maintenance jobs', async (t) => {
       ['purgeExpiredEmailTokens', true],
       ['redactChatImages', true],
       ['failStaleAssistantRuns', true],
+      ['purgeSoftDeletedWorkouts', true],
     ]);
     assert.equal(outcomes[0].error.message, 'boom');
     assert.equal(await count('SELECT COUNT(*) AS n FROM tokens'), 0);

@@ -10,6 +10,9 @@ const { connect, runChatRetention, toMysqlDatetime } = require('./redactOldChatI
 // services/conversations/store.ts); a row with no expires_at falls back to the same window.
 const ARCHIVE_EXPIRY_DAYS = 30;
 
+// Soft-deleted workout rows stay restorable for this many days.
+const SOFT_DELETE_RETENTION_DAYS = 30;
+
 function cutoffParam(now) {
   if (now === undefined || now === null) return null;
   return now instanceof Date ? toMysqlDatetime(now) : now;
@@ -100,6 +103,24 @@ async function failStaleAssistantRuns(pool, now) {
   return { assistantRuns: result.affectedRows };
 }
 
+/**
+ * Hard-deletes muscle groups, exercises and variations soft-deleted more than 30 days ago; their
+ * children cascade through the foreign keys, so a row deleted with its parent goes with it.
+ */
+async function purgeSoftDeletedWorkouts(pool, now) {
+  const cutoff = cutoffParam(now);
+  const out = {};
+  for (const [key, table] of [['sections', 'sections'], ['movements', 'movements'], ['variations', 'variations']]) {
+    const [result] = await pool.query(
+      `DELETE FROM ${table} WHERE deleted_at IS NOT NULL AND deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)`,
+      [cutoff, SOFT_DELETE_RETENTION_DAYS],
+    );
+    out[key] = result.affectedRows;
+  }
+  console.log(`[maintenance] soft-deleted workouts: purged ${out.sections} muscle groups, ${out.movements} exercises, ${out.variations} variations`);
+  return out;
+}
+
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
@@ -108,6 +129,7 @@ const JOBS = [
   ['purgeExpiredEmailTokens', purgeExpiredEmailTokens],
   ['redactChatImages', redactChatImages],
   ['failStaleAssistantRuns', failStaleAssistantRuns],
+  ['purgeSoftDeletedWorkouts', purgeSoftDeletedWorkouts],
 ];
 
 /** Runs every job in order and returns one { name, ok, result | error } entry per job. */
@@ -145,4 +167,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, runAll, JOBS };

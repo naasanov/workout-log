@@ -6,8 +6,8 @@ const { WRONG_TYPE_ERROR, NO_REFERENCE_ERROR, TOO_LONG_ERROR, WRONG_VALUE_ERROR 
 import { authenticateToken } from "./auth";
 import { User } from '../types';
 import * as store from '../services/workouts';
-import { parseBody } from '../utils/validate';
-import { orderBodySchema } from '../schemas/workouts';
+import { parseBody, parseParams } from '../utils/validate';
+import { orderBodySchema, sectionParamsSchema } from '../schemas/workouts';
 import { WORKOUT_LABEL_MAX } from '../shared/pure/limits';
 
 const router = Router();
@@ -25,6 +25,17 @@ router.put('/order', async (req, res): Promise<any> => {
         return res.status(404).json({ message: 'One or more sections not found' });
     }
     res.status(200).json({ data: { ids }, message: 'Successfully reordered sections' });
+})
+
+// Restores a soft-deleted section at its old position
+router.post('/:sectionId/restore', async (req, res): Promise<any> => {
+    const { sectionId } = parseParams(sectionParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.restoreSection(uuid, String(sectionId));
+    if (!data) {
+        return res.status(404).json({ message: `No deleted section with id ${sectionId}` });
+    }
+    res.status(200).json({ data, message: `Successfully restored section with id ${sectionId}` });
 })
 
 // POST

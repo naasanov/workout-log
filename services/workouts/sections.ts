@@ -4,6 +4,8 @@
 // user_uuid directly rather than through a join.
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../../database';
+import withTransaction from '../../utils/withTransaction';
+import { makeRoomAt } from './restore';
 
 export type SectionSummary = { id: number; label: string; showItems: boolean };
 export type SectionDetail = { id: number; label: string };
@@ -36,7 +38,7 @@ export async function listSectionsForUser(uuid: string): Promise<SectionSummary[
             label,
             is_open AS showItems
         FROM sections
-        WHERE user_uuid = UUID_TO_BIN(?)
+        WHERE user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL
         ORDER BY position, section_id
     `, [uuid]);
     return rows.map((row) => ({
@@ -51,7 +53,7 @@ export async function getSectionById(uuid: string, sectionId: string): Promise<S
     const [[data]] = await pool.query<RowDataPacket[]>(`
         SELECT section_id as id, label
         FROM sections
-        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?)
+        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL
     `, [sectionId, uuid]);
     if (!data) return null;
     return { id: data.id as number, label: data.label as string };
@@ -61,7 +63,7 @@ export async function getSectionById(uuid: string, sectionId: string): Promise<S
 export async function ownsSection(uuid: string, sectionId: string): Promise<boolean> {
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT 1 FROM sections
-        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?)
+        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL
     `, [sectionId, uuid]);
     return rows.length > 0;
 }
@@ -71,16 +73,31 @@ export async function updateSection(uuid: string, sectionId: string, fields: Rec
     const [result] = await pool.query<ResultSetHeader>(`
         UPDATE sections
         SET ?
-        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?)
+        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL
     `, [fields, sectionId, uuid]);
     return result.affectedRows > 0;
 }
 
-/** Delete a section owned by uuid. Returns whether a row was affected. */
+/** Soft-delete a live section owned by uuid (its exercises stay as they are, hidden with it). Returns whether a row was affected. */
 export async function deleteSection(uuid: string, sectionId: string): Promise<boolean> {
     const [result] = await pool.query<ResultSetHeader>(`
-        DELETE FROM sections
-        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?)
+        UPDATE sections SET deleted_at = NOW()
+        WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL
     `, [sectionId, uuid]);
     return result.affectedRows > 0;
+}
+
+/** Restore a soft-deleted section at its old position, shifting live siblings if one holds it. Null if not found, not owned or not deleted. */
+export async function restoreSection(uuid: string, sectionId: string): Promise<SectionSummary | null> {
+    return withTransaction(async (conn) => {
+        const [[row]] = await conn.query<RowDataPacket[]>(`
+            SELECT label, is_open AS showItems, position FROM sections
+            WHERE section_id = ? AND user_uuid = UUID_TO_BIN(?) AND deleted_at IS NOT NULL
+            FOR UPDATE
+        `, [sectionId, uuid]);
+        if (!row) return null;
+        await makeRoomAt(conn, { table: 'sections', where: 'user_uuid = UUID_TO_BIN(?)', param: uuid }, row.position as number);
+        await conn.query('UPDATE sections SET deleted_at = NULL WHERE section_id = ?', [sectionId]);
+        return { id: Number(sectionId), label: row.label as string, showItems: row.showItems === 1 };
+    });
 }

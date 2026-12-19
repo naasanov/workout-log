@@ -8,6 +8,7 @@ import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { parseISO } from 'date-fns';
 import pool from '../../database';
 import withTransaction from '../../utils/withTransaction';
+import { makeRoomAt } from './restore';
 
 export type VariationSummary = {
     id: number;
@@ -27,6 +28,7 @@ export async function ownsVariation(uuid: string, variationId: string): Promise<
         JOIN movements m ON m.movement_id = v.movement_id
         JOIN sections s ON s.section_id = m.section_id
         WHERE v.variation_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+            AND v.deleted_at IS NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL
     `, [variationId, uuid]);
     return rows.length > 0;
 }
@@ -59,6 +61,7 @@ export async function allMovementsOwned(uuid: string, movementIds: string[]): Pr
         SELECT m.movement_id FROM movements m
         JOIN sections s ON s.section_id = m.section_id
         WHERE m.movement_id IN (?) AND s.user_uuid = UUID_TO_BIN(?)
+            AND m.deleted_at IS NULL AND s.deleted_at IS NULL
     `, [movementIds, uuid]);
     return owned.length === movementIds.length;
 }
@@ -68,7 +71,7 @@ export async function listVariationsByMovementIds(movementIds: string[]): Promis
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT movement_id, variation_id as id, label, weight, reps, date, notes
         FROM variations
-        WHERE movement_id IN (?)
+        WHERE movement_id IN (?) AND deleted_at IS NULL
         ORDER BY movement_id, position, variation_id
     `, [movementIds]);
     return rows as VariationBatchRow[];
@@ -79,7 +82,7 @@ export async function listVariationsForMovement(movementId: string): Promise<Var
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT variation_id as id, label, weight, reps, date, notes
         FROM variations
-        WHERE movement_id = ?
+        WHERE movement_id = ? AND deleted_at IS NULL
         ORDER BY position, variation_id
     `, [movementId]);
     return rows as VariationSummary[];
@@ -93,6 +96,7 @@ export async function getVariationById(uuid: string, variationId: string): Promi
         JOIN movements m ON m.movement_id = v.movement_id
         JOIN sections s ON s.section_id = m.section_id
         WHERE v.variation_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+            AND v.deleted_at IS NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL
     `, [variationId, uuid]);
     return (data as VariationSummary | undefined) ?? null;
 }
@@ -159,7 +163,7 @@ export async function updateVariationFields(variationId: string, fields: Record<
     const [result] = await pool.query<ResultSetHeader>(`
         UPDATE variations
         SET ?
-        WHERE variation_id = ?
+        WHERE variation_id = ? AND deleted_at IS NULL
     `, [fields, variationId]);
     return result.affectedRows > 0;
 }
@@ -212,15 +216,41 @@ export async function appendHistoryIfChanged(variationId: string, historyDate: D
     }
 }
 
-/** Delete a variation owned by uuid (the join enforces ownership). Returns whether a row was affected. */
+/**
+ * Soft-delete a live variation owned by uuid (the join enforces ownership); its history is kept.
+ * Deleting an exercise's last live variation is allowed, unlike moving it away (moveVariation 409s).
+ * Returns whether a row was affected.
+ */
 export async function deleteVariation(uuid: string, variationId: string): Promise<boolean> {
     const [result] = await pool.query<ResultSetHeader>(`
-        DELETE v FROM variations v
+        UPDATE variations v
         JOIN movements m ON m.movement_id = v.movement_id
         JOIN sections s ON s.section_id = m.section_id
+        SET v.deleted_at = NOW()
         WHERE v.variation_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+            AND v.deleted_at IS NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL
     `, [variationId, uuid]);
     return result.affectedRows > 0;
+}
+
+/** Restore a soft-deleted variation at its old position under a live exercise. Null if not found, not owned, not deleted or an ancestor is deleted. */
+export async function restoreVariation(uuid: string, variationId: string): Promise<VariationSummary | null> {
+    return withTransaction(async (conn) => {
+        const [[row]] = await conn.query<RowDataPacket[]>(`
+            SELECT v.variation_id AS id, v.label, v.weight, v.reps, v.date, v.notes, v.position, v.movement_id
+            FROM variations v
+            JOIN movements m ON m.movement_id = v.movement_id
+            JOIN sections s ON s.section_id = m.section_id
+            WHERE v.variation_id = ? AND s.user_uuid = UUID_TO_BIN(?)
+                AND v.deleted_at IS NOT NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL
+            FOR UPDATE
+        `, [variationId, uuid]);
+        if (!row) return null;
+        await makeRoomAt(conn, { table: 'variations', where: 'movement_id = ?', param: row.movement_id as number }, row.position as number);
+        await conn.query('UPDATE variations SET deleted_at = NULL WHERE variation_id = ?', [variationId]);
+        const { position: _p, movement_id: _m, ...summary } = row;
+        return summary as VariationSummary;
+    });
 }
 
 /**

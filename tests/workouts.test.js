@@ -401,7 +401,7 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(listBody.data.length, 1);
       });
 
-      await t.test('cascades: deletes the section\'s movements, variations, and variation_history', async () => {
+      await t.test('soft delete: keeps the section\'s movements, variations, and variation_history, hidden with it', async () => {
         const user = await db.createTestUser();
         const { sectionId, movementId, variationId } = await makeChain(baseUrl, user, { label: 'V', weight: 100, reps: 5 });
         await patchVariation(baseUrl, user, variationId, { weight: 110 });
@@ -416,9 +416,11 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         const [[{ movementCount }]] = await pool.query('SELECT COUNT(*) as movementCount FROM movements WHERE movement_id = ?', [movementId]);
         const [[{ variationCount }]] = await pool.query('SELECT COUNT(*) as variationCount FROM variations WHERE variation_id = ?', [variationId]);
         const [[{ historyCount }]] = await pool.query('SELECT COUNT(*) as historyCount FROM variation_history WHERE variation_id = ?', [variationId]);
-        assert.equal(movementCount, 0);
-        assert.equal(variationCount, 0);
-        assert.equal(historyCount, 0);
+        assert.equal(movementCount, 1);
+        assert.equal(variationCount, 1);
+        assert.equal(historyCount, 1);
+        const { status: movementStatus } = await getMovement(baseUrl, user, movementId);
+        assert.equal(movementStatus, 404);
       });
     });
   });
@@ -562,7 +564,7 @@ test('workouts routes (sections, movements, variations)', async (t) => {
     });
 
     await t.test('DELETE /:movementId', async (t) => {
-      await t.test('deletes a movement and cascades to its variations and their history', async () => {
+      await t.test('soft-deletes a movement, keeping its variations and their history hidden under it', async () => {
         const user = await db.createTestUser();
         const sectionId = await makeSection(baseUrl, user);
         const movementId = await makeMovement(baseUrl, user, sectionId);
@@ -575,8 +577,10 @@ test('workouts routes (sections, movements, variations)', async (t) => {
 
         const [[{ variationCount }]] = await pool.query('SELECT COUNT(*) as variationCount FROM variations WHERE movement_id = ?', [movementId]);
         const [[{ historyCount }]] = await pool.query('SELECT COUNT(*) as historyCount FROM variation_history WHERE variation_id = ?', [variationId]);
-        assert.equal(variationCount, 0);
-        assert.equal(historyCount, 0);
+        assert.equal(variationCount, 2);
+        assert.equal(historyCount, 1);
+        const { status: variationStatus } = await getVariation(baseUrl, user, variationId);
+        assert.equal(variationStatus, 404);
       });
 
       await t.test('404s for another user\'s movement (ownership enforced via the delete\'s own join)', async () => {
@@ -1091,7 +1095,7 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(body.message, `variation with id ${variationId} not found`);
       });
 
-      await t.test('history rows are gone (cascaded) once the parent variation is deleted', async () => {
+      await t.test('history rows are kept (hidden) once the parent variation is soft-deleted', async () => {
         const user = await db.createTestUser();
         const { variationId } = await makeChain(baseUrl, user, { label: 'V', weight: 100, reps: 5 });
         await patchVariation(baseUrl, user, variationId, { weight: 110 });
@@ -1099,7 +1103,9 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         await deleteVariation(baseUrl, user, variationId);
 
         const [[{ historyCount }]] = await pool.query('SELECT COUNT(*) as historyCount FROM variation_history WHERE variation_id = ?', [variationId]);
-        assert.equal(historyCount, 0);
+        assert.equal(historyCount, 1);
+        const { status } = await getHistory(baseUrl, user, variationId);
+        assert.equal(status, 404);
       });
     });
 

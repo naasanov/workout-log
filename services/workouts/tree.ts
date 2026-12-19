@@ -16,9 +16,9 @@ export async function getWorkoutTree(uuid: string): Promise<TreeSection[]> {
             m.movement_id, m.label AS movement_label,
             v.variation_id, v.label AS variation_label, v.weight, v.reps, v.date
         FROM sections s
-        LEFT JOIN movements m ON m.section_id = s.section_id
-        LEFT JOIN variations v ON v.movement_id = m.movement_id
-        WHERE s.user_uuid = UUID_TO_BIN(?)
+        LEFT JOIN movements m ON m.section_id = s.section_id AND m.deleted_at IS NULL
+        LEFT JOIN variations v ON v.movement_id = m.movement_id AND v.deleted_at IS NULL
+        WHERE s.user_uuid = UUID_TO_BIN(?) AND s.deleted_at IS NULL
         ORDER BY s.position, s.section_id, m.position, m.movement_id, v.position, v.variation_id
     `, [uuid]);
 
