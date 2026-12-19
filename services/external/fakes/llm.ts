@@ -9,6 +9,10 @@ import type { LanguageModel } from 'ai';
 export interface FakeLlmStep {
   text?: string;
   toolCalls?: Array<{ toolName: string; input: unknown }>;
+  /** Pause this long before each streamed chunk, so a test can reconnect or cancel mid-run. */
+  delayMs?: number;
+  /** Emit a provider error part after the text instead of finishing normally. */
+  error?: string;
 }
 
 export const DEFAULT_FAKE_REPLY = 'Fake assistant: no scripted response.';
@@ -64,6 +68,10 @@ function buildParts(step: FakeLlmStep) {
       input: JSON.stringify(call.input ?? {}),
     });
   }
+  if (step.error !== undefined) {
+    parts.push({ type: 'error', error: new Error(step.error) });
+    return parts;
+  }
   parts.push({
     type: 'finish',
     usage: USAGE,
@@ -105,11 +113,16 @@ export function fakeLanguageModel(modelId: string): LanguageModel {
       fakeLlmCalls.push(options);
       const step = takeNextStep() ?? {};
       const parts = buildParts(step);
+      const delayMs = step.delayMs ?? 0;
+      const signal = (options as { abortSignal?: AbortSignal }).abortSignal;
+      let next = 0;
       return {
         stream: new ReadableStream({
-          start(controller) {
-            for (const part of parts) controller.enqueue(part);
-            controller.close();
+          async pull(controller) {
+            if (next >= parts.length) return controller.close();
+            if (delayMs > 0 && next > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (signal?.aborted) return controller.error(signal.reason ?? new Error('aborted'));
+            controller.enqueue(parts[next++]);
           },
         }),
       };

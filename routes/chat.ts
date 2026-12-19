@@ -1,10 +1,15 @@
 import { Router } from 'express';
-import { pipeUIMessageStreamToResponse, consumeStream } from 'ai';
+import { z } from 'zod';
+import { UI_MESSAGE_STREAM_HEADERS } from 'ai';
 import { authenticateToken } from './auth';
 import { validateId } from '../utils/validation';
 import handleSqlError from '../utils/handleSqlError';
 import { User } from '../types';
-import { streamChat } from '../services/agent';
+import { streamChat, resolveAgentModel } from '../services/agent';
+import {
+  startRun, subscribe, cancelRun, getActiveRun, getRunSummary, getOwnedRunStatus, RunConflictError,
+} from '../services/agent/runs';
+import { parseParams, parseQuery } from '../utils/validate';
 import * as store from '../services/conversations/store';
 
 const router = Router();
@@ -330,6 +335,12 @@ router.post('/', async (req, res): Promise<any> => {
   try {
     const conversationId = await resolveActiveConversationId(uuid);
 
+    // One run per conversation: refuse before persisting this turn's user message.
+    const running = getActiveRun(conversationId);
+    if (running?.status === 'running') {
+      return res.status(409).json({ message: 'An assistant run is already in progress for this conversation', runId: running.id });
+    }
+
     // Confirmed propose_mutation resolutions that carry a structured result
     // (see store.ts's ProposalResolutionRow) feed the next turn's prompt so
     // the agent learns what it actually created -- see buildVolatileContext.
@@ -349,77 +360,112 @@ router.post('/', async (req, res): Promise<any> => {
       await store.appendMessage(uuid, conversationId, msgId, 'user', parts).catch(() => {});
     }
 
-    const result = await streamChat({
+    const model = resolveAgentModel();
+    const { id: runId } = await startRun({
       userUuid: uuid,
-      today: resolvedToday,
-      localTime: typeof localTime === 'string' ? localTime : undefined,
-      selectedDate,
-      tab: context?.tab,
-      focusedResource: context?.focusedResource,
-      messages: messages as Parameters<typeof streamChat>[0]['messages'],
-      effort,
-      deniedProposalCount,
-      confirmedResults,
+      conversationId,
+      kind: 'chat',
+      model,
+      effort: effort ?? 'medium',
+      start: (abortSignal, timing) => streamChat({
+        userUuid: uuid,
+        today: resolvedToday,
+        localTime: typeof localTime === 'string' ? localTime : undefined,
+        selectedDate,
+        tab: context?.tab,
+        focusedResource: context?.focusedResource,
+        messages: messages as Parameters<typeof streamChat>[0]['messages'],
+        effort,
+        deniedProposalCount,
+        confirmedResults,
+        abortSignal,
+        timing,
+      }),
     });
 
-    // Build the UI message stream ONCE. Its onEnd callback persists the assistant
-    // UIMessage (with full parts: text/reasoning/tool-*) so that after reload, tool
-    // cards and reasoning render correctly.
-    //
-    // Bug fix (#chat-midstream-persistence): onEnd only fires when this UI-message
-    // stream is fully drained. Previously we only piped it to the HTTP response, so
-    // when the client disconnected mid-stream `res` stopped being written, the stream
-    // stopped being pulled, and onEnd NEVER fired — losing the assistant row.
-    // (`result.consumeStream()` on the BASE stream ran the model to completion but is a
-    // separate consumer; it does not drive this derived stream's onEnd.)
-    //
-    // Fix: tee the UI-message stream. Pipe one branch to the response for the client,
-    // and drain the other branch server-side with consumeStream(). The server-side
-    // drain guarantees the stream reaches completion — and thus onEnd fires exactly
-    // once — regardless of whether the client is still connected. onEnd lives on the
-    // single source stream, so persistence happens in exactly one place (no double-insert).
-    const uiStream = result.toUIMessageStream({
-      sendReasoning: true,
-      // Capture the final UIMessage (which has parts: text/reasoning/tool-*) so that
-      // persisted transcripts round-trip correctly after reload.
-      onEnd: async ({ responseMessage, isAborted }) => {
-        try {
-          const msgId = (responseMessage as { id?: string }).id ?? `asst-${Date.now()}`;
-          const parts = Array.isArray(responseMessage.parts) ? responseMessage.parts : [];
-          const assistantRowId = await store.appendMessage(uuid, conversationId, msgId, 'assistant', parts);
-          if (isAborted && assistantRowId !== null) {
-            await store.markInterrupted(assistantRowId).catch(() => {});
-          }
-        } catch {
-          // best-effort — don't break anything
-        }
-      },
-      // Surface real error details (single-user personal app — leaking internals is fine)
-      onError: (error: unknown): string => {
-        if (error == null) return 'Unknown error';
-        if (typeof error === 'string') return error;
-        if (error instanceof Error) return error.message;
-        try { return JSON.stringify(error); } catch { return String(error); }
-      },
-    });
-
-    const [toClient, toDrain] = uiStream.tee();
-
-    // Drain one branch server-side so the run always completes and onEnd fires,
-    // even if the client has disconnected. Best-effort — never throw.
-    consumeStream({ stream: toDrain, onError: () => {} }).catch(() => {});
-
-    // Stream the other branch to the Express response using the standalone helper
-    // (avoids the deprecated result method).
-    pipeUIMessageStreamToResponse({
-      response: res,
-      stream: toClient,
-    });
+    // The run owns the model call, buffering and persistence; this response is only a subscriber,
+    // so a client disconnect just unsubscribes.
+    streamRunToResponse(res, runId, 0);
   } catch (error) {
-    // Only reached if streamText itself throws before streaming begins
+    if (error instanceof RunConflictError) {
+      return res.status(409).json({ message: error.message, runId: error.runId });
+    }
+    // Only reached if the run could not start
     const err = error as Error;
     console.error('[chat] Stream error:', err?.message ?? String(error));
     if (err?.stack) console.error('[chat] Stack:', err.stack);
+    return handleSqlError(error, res);
+  }
+});
+
+const runIdParamsSchema = z.object({ id: z.coerce.number().int().positive() });
+const runStreamQuerySchema = z.object({ after: z.coerce.number().int().min(0).default(0) });
+
+/**
+ * Pipes a run's chunks to the response as UI message stream SSE, with an `id:` line per event
+ * carrying its sequence number. The AI SDK client parser (eventsource-parser) ignores `id:`.
+ */
+function streamRunToResponse(res: import('express').Response, runId: number, afterSeq: number): void {
+  res.status(200);
+  for (const [name, value] of Object.entries(UI_MESSAGE_STREAM_HEADERS)) res.setHeader(name, value);
+  res.setHeader('X-Peak-Run-Id', String(runId));
+  res.flushHeaders();
+
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => { unsubscribe?.(); };
+  res.on('close', stop);
+  unsubscribe = subscribe(
+    runId,
+    afterSeq,
+    (seq, chunk) => { res.write(`id: ${seq}\ndata: ${JSON.stringify(chunk)}\n\n`); },
+    () => {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    },
+  );
+  if (!unsubscribe) res.end();
+}
+
+// GET /conversations/:id/run -- the active run, or the latest one still inside the replay window.
+router.get('/conversations/:id/run', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { id } = parseParams(runIdParamsSchema, req);
+  try {
+    if (!(await requireOwnedConversation(uuid, id, res))) return;
+    return res.status(200).json({ run: getActiveRun(id) });
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
+});
+
+// GET /runs/:id/stream?after=N -- replay buffered events after N, then continue live.
+router.get('/runs/:id/stream', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { id } = parseParams(runIdParamsSchema, req);
+  const { after } = parseQuery(runStreamQuerySchema, req);
+  try {
+    if ((await getOwnedRunStatus(uuid, id)) === null) {
+      return res.status(404).json({ message: `Run ${id} not found` });
+    }
+    if (!getRunSummary(id)) return res.status(204).send();
+    streamRunToResponse(res, id, after);
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
+});
+
+// POST /runs/:id/cancel -- stop a running run; idempotent for runs that already ended.
+router.post('/runs/:id/cancel', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { id } = parseParams(runIdParamsSchema, req);
+  try {
+    if ((await getOwnedRunStatus(uuid, id)) === null) {
+      return res.status(404).json({ message: `Run ${id} not found` });
+    }
+    await cancelRun(id);
+    const status = await getOwnedRunStatus(uuid, id);
+    return res.status(200).json({ status });
+  } catch (error) {
     return handleSqlError(error, res);
   }
 });

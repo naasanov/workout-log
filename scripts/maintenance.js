@@ -81,12 +81,25 @@ async function redactChatImages(pool, now) {
   return { images: result.images, toolPayloads: result.toolPayloads };
 }
 
+/** Fails assistant runs still marked running whose process stopped heartbeating (a crash or a missed SIGTERM). */
+async function failStaleAssistantRuns(pool, now) {
+  const [result] = await pool.query(
+    `UPDATE assistant_runs
+     SET status = 'failed', error = 'server restarted', finished_at = COALESCE(?, NOW(3))
+     WHERE status = 'running' AND heartbeat_at < DATE_SUB(COALESCE(?, NOW(3)), INTERVAL 2 MINUTE)`,
+    [cutoffParam(now), cutoffParam(now)],
+  );
+  console.log(`[maintenance] assistant runs: failed ${result.affectedRows} stale running runs`);
+  return { assistantRuns: result.affectedRows };
+}
+
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
   ['purgeExpiredSessions', purgeExpiredSessions],
   ['purgeExpiredPendingGoogleSignups', purgeExpiredPendingGoogleSignups],
   ['redactChatImages', redactChatImages],
+  ['failStaleAssistantRuns', failStaleAssistantRuns],
 ];
 
 /** Runs every job in order and returns one { name, ok, result | error } entry per job. */
@@ -124,4 +137,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, redactChatImages, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, redactChatImages, failStaleAssistantRuns, runAll, JOBS };

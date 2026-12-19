@@ -14,6 +14,10 @@ export { expect };
 export interface FakeLlmStep {
   text?: string;
   toolCalls?: Array<{ toolName: string; input: unknown }>;
+  /** Pause before each streamed chunk, to pace a reply. */
+  delayMs?: number;
+  /** End the step with a provider error. */
+  error?: string;
 }
 
 /** Empties and reseeds the e2e schema. Sessions are wiped too, so sign in again afterwards. */

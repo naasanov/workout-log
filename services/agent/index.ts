@@ -2,7 +2,7 @@
 // Vercel AI SDK's streamText, assembling the system prompt and tool set from
 // domain modules, and returns the StreamTextResult for the caller to pipe.
 import { streamText, stepCountIs, convertToModelMessages } from 'ai';
-import type { ModelMessage, ToolSet } from 'ai';
+import type { ModelMessage, ToolSet, OnLanguageModelCallStartCallback, OnLanguageModelCallEndCallback, OnToolExecutionEndCallback } from 'ai';
 import { RowDataPacket } from 'mysql2';
 import pool from '../../database';
 import * as store from '../nutrition/store';
@@ -44,6 +44,13 @@ async function fetchUserInstructions(userUuid: string): Promise<string | null> {
   return rows[0]?.agent_instructions ?? null;
 }
 
+/** Per-step timing hooks the run manager passes through to streamText (see services/agent/runs.ts). */
+export interface ChatTimingHooks {
+  onLanguageModelCallStart?: OnLanguageModelCallStartCallback;
+  onLanguageModelCallEnd?: OnLanguageModelCallEndCallback;
+  onToolExecutionEnd?: OnToolExecutionEndCallback;
+}
+
 export interface ChatOptions {
   userUuid: string;
   /**
@@ -74,6 +81,10 @@ export interface ChatOptions {
   deniedProposalCount?: number;
   /** Recently confirmed propose_mutation results, fetched server-side for this conversation -- see routes/chat.ts. */
   confirmedResults?: ConfirmedResult[];
+  /** Cancels the model call and any running tool; omitted by callers that never cancel. */
+  abortSignal?: AbortSignal;
+  /** Timing hooks forwarded to streamText. */
+  timing?: ChatTimingHooks;
 }
 
 /**
@@ -192,6 +203,8 @@ export async function streamChat({
   autoConfirm,
   deniedProposalCount,
   confirmedResults,
+  abortSignal,
+  timing,
 }: ChatOptions) {
   // Fetch context in parallel — degrade gracefully if DB not available.
   // getUserFlags never throws on its own (see services/flags.ts), but the .catch
@@ -306,6 +319,8 @@ export async function streamChat({
       recordUsage(userUuid, model, usageDataFromFinishResult({ usage, steps, toolCalls }));
     },
     tools,
+    abortSignal,
+    ...timing,
   });
 
   return result;

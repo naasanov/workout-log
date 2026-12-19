@@ -20,6 +20,7 @@ import feedbackAttachments from './routes/feedbackAttachments';
 import apiV1 from './routes/apiV1';
 import flags from './routes/flags';
 import usage from './routes/usage';
+import { installRunLifecycle } from './services/agent/runs';
 
 dotenv.config();
 
@@ -69,4 +70,5 @@ app.use(errorHandler);
 const port = process.env.PORT || 4000;
 app.listen(port, () => {
     console.log(`[server]: Server running on port ${port}`)
+    installRunLifecycle();
 })
