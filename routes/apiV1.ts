@@ -10,7 +10,7 @@ import { authenticateToken } from './auth';
 import SqlError from '../utils/sqlErrors';
 import { streamNutritionChat } from '../services/nutrition/agent';
 import * as nutritionStore from '../services/nutrition/store';
-import type { EntryInput } from '../shared/nutrition';
+import type { EntryInput, ProposeEntryArgs } from '../shared/nutrition';
 import * as workoutsStore from '../services/workouts';
 import * as habitsStore from '../services/habits/store';
 const { NO_REFERENCE_ERROR, WRONG_VALUE_ERROR } = SqlError;
@@ -676,8 +676,7 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
         // Drain the whole stream, collecting every propose_entry output. The deadline
         // is raced against each read so a stalled model cannot hold the request open.
         // Entries are saved only when the stream ends in a final `finish` with reason `stop`.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const proposals: any[] = [];
+        const proposals: ProposeEntryArgs[] = [];
         let failure: string | null = 'Agent ended before finishing its food entries';
         const iterator = result.fullStream[Symbol.asyncIterator]();
 
@@ -690,8 +689,7 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             if (next.done) break;
             const part = next.value;
             if (part.type === 'tool-result' && part.toolName === 'propose_entry') {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                proposals.push((part as any).output);
+                proposals.push(part.output as ProposeEntryArgs);
             } else if (part.type === 'tool-error' && part.toolName === 'propose_entry') {
                 failure = 'Agent failed to propose a food entry';
                 break;
@@ -723,29 +721,10 @@ router.post('/nutrition/entry', async (req, res): Promise<any> => {
             source: proposedEntry.source ?? 'text',
             barcode: proposedEntry.barcode ?? null,
             raw_llm_json: proposedEntry,
-            // Ingredients carry EITHER a weight basis (grams) OR a serving basis
-            // (serving_qty + serving_label) — never both, never neither (see
-            // checkIngredientBasis in shared/nutrition.ts). A UNC dining ingredient
-            // has no gram weight to report, so `grams: null` here is legitimate, not
-            // a bug — the serving fields are what make that row meaningful, and both
-            // bases must be carried through faithfully for the exactly-one-basis
-            // validation to pass.
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ingredients: (proposedEntry.ingredients as any[]).map((ing: any) => ({
-                name: ing.name,
-                grams: ing.grams ?? null,
-                source: ing.source,
-                source_ref: ing.source_ref ?? null,
-                calories: ing.calories,
-                protein_g: ing.protein_g,
-                carbs_g: ing.carbs_g,
-                fat_g: ing.fat_g,
-                fiber_g: ing.fiber_g ?? null,
-                sugar_g: ing.sugar_g ?? null,
-                sodium_mg: ing.sodium_mg ?? null,
-                serving_qty: ing.serving_qty ?? null,
-                serving_label: ing.serving_label ?? null,
-            })),
+            // The store writes a fixed column list per ingredient, so the proposal-only
+            // fields (quantity, unit, portions) are dropped there. Both bases (grams or
+            // serving_qty + serving_label) pass through untouched.
+            ingredients: proposedEntry.ingredients,
         }));
 
         const entryIds = await nutritionStore.createEntries(uuid, entryInputs);
