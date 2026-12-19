@@ -1,5 +1,6 @@
 import { Response } from "express";
 import { isValid, parseISO } from "date-fns";
+import { WORKOUT_LABEL_MAX } from "../shared/pure/limits";
 
 /**
  * Validates a conventional mySql integer id. If provided a `Response` object, 
@@ -32,7 +33,7 @@ function validateId(id: string, res?: Response, output?: [number, string]): bool
 
 /**
  * Validates the provided label for sections, movements, and variations. Checks if 
- * the label is null/undefined, if it is a string, and if it is shorter than 50 characters.
+ * the label is null/undefined, if it is a string, and if it is at most 150 characters.
  * If a response object is provided, sends a json message object describing the issue with
  * a status of 400. Otherwise, just returns the boolean.
  * @param label 
@@ -47,8 +48,8 @@ function validateLabel(label: any, res?: Response): boolean {
     else if (!(typeof label === 'string' || label instanceof String)) {
         message = "Label must be a string";
     }
-    else if (label.length > 50) {
-        message = "Label must not exceed 50 characters";
+    else if (label.length > WORKOUT_LABEL_MAX) {
+        message = `Label must not exceed ${WORKOUT_LABEL_MAX} characters`;
     }
     else {
         return true;

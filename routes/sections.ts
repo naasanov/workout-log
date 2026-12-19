@@ -6,6 +6,9 @@ const { WRONG_TYPE_ERROR, NO_REFERENCE_ERROR, TOO_LONG_ERROR, WRONG_VALUE_ERROR 
 import { authenticateToken } from "./auth";
 import { User } from '../types';
 import * as store from '../services/workouts';
+import { parseBody } from '../utils/validate';
+import { orderBodySchema } from '../schemas/workouts';
+import { WORKOUT_LABEL_MAX } from '../shared/pure/limits';
 
 const router = Router();
 router.use(authenticateToken);
@@ -13,6 +16,16 @@ router.use(authenticateToken);
 // Sections are the top-level owned resource, so every route below scopes its
 // query by user_uuid directly rather than through a join. Handlers report a
 // 404 rather than a 403 for another user's section to keep ids unenumerable.
+
+// PUT the full order of the user's sections
+router.put('/order', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const { ids } = parseBody(orderBodySchema, req);
+    if (!await store.reorderSections(uuid, ids)) {
+        return res.status(404).json({ message: 'One or more sections not found' });
+    }
+    res.status(200).json({ data: { ids }, message: 'Successfully reordered sections' });
+})
 
 // POST
 router.post('/', async (req, res): Promise<any> => {
@@ -28,7 +41,7 @@ router.post('/', async (req, res): Promise<any> => {
         return handleSqlError(error, res, {
             [WRONG_TYPE_ERROR]: [400, "Request parameter must be a 36 character, hyphen separated uuid"],
             [NO_REFERENCE_ERROR]: [404, `User with uuid ${uuid} not found`],
-            [TOO_LONG_ERROR]: [400, `Label must not exceed 50 characters`]
+            [TOO_LONG_ERROR]: [400, `Label must not exceed ${WORKOUT_LABEL_MAX} characters`]
         })
     }
 

@@ -45,9 +45,11 @@ export async function createVariation(
     date: Date,
 ): Promise<number> {
     const [result] = await pool.query<ResultSetHeader>(`
-        INSERT INTO variations (movement_id, label, weight, reps, date)
-        VALUES (?, ?, ?, ?, ?)
-    `, [movementId, label, weight, reps, date]);
+        INSERT INTO variations (movement_id, label, weight, reps, date, position)
+        SELECT ?, ?, ?, ?, ?, COALESCE(MAX(position) + 1, 0)
+        FROM variations
+        WHERE movement_id = ?
+    `, [movementId, label, weight, reps, date, movementId]);
     return result.insertId;
 }
 
@@ -67,6 +69,7 @@ export async function listVariationsByMovementIds(movementIds: string[]): Promis
         SELECT movement_id, variation_id as id, label, weight, reps, date, notes
         FROM variations
         WHERE movement_id IN (?)
+        ORDER BY movement_id, position, variation_id
     `, [movementIds]);
     return rows as VariationBatchRow[];
 }
@@ -77,6 +80,7 @@ export async function listVariationsForMovement(movementId: string): Promise<Var
         SELECT variation_id as id, label, weight, reps, date, notes
         FROM variations
         WHERE movement_id = ?
+        ORDER BY position, variation_id
     `, [movementId]);
     return rows as VariationSummary[];
 }

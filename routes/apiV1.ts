@@ -9,6 +9,7 @@ import { validateId, validateLabel, isValidISO } from '../utils/validation';
 import { parseBody, parseParams, parseQuery } from '../utils/validate';
 import { z } from 'zod';
 import { fromStoredLb, toStoredLb, type WeightUnit } from '../shared/pure/units';
+import { WORKOUT_LABEL_MAX } from '../shared/pure/limits';
 import { resolveApiUnit, weightUnitSchema } from '../services/units';
 import { authenticateApiKey, hashApiKey } from '../middleware/apiKey';
 import { authenticateToken } from './auth';
@@ -201,9 +202,11 @@ router.post('/movements', async (req, res): Promise<any> => {
             return res.status(404).json({ message: `Workout with id ${workoutId} not found` });
         }
         [result] = await pool.query<ResultSetHeader>(`
-            INSERT INTO movements (section_id, label)
-            VALUES (?, ?)
-        `, [workoutId, name]);
+            INSERT INTO movements (section_id, label, position)
+            SELECT ?, ?, COALESCE(MAX(position) + 1, 0)
+            FROM movements
+            WHERE section_id = ?
+        `, [workoutId, name, workoutId]);
     } catch (error) {
         return handleSqlError(error, res, {
             [NO_REFERENCE_ERROR]: [404, `Workout with id ${workoutId} not found`]
@@ -249,7 +252,7 @@ router.delete('/movements/:id', async (req, res): Promise<any> => {
 const idSchema = z.string().regex(/^\d+$/, 'must be a positive integer')
     .refine(v => Number.isSafeInteger(Number(v)) && Number(v) >= 1, 'must be a positive integer');
 const idOrNumberSchema = z.union([z.number().int().positive(), idSchema]).transform(String);
-const labelSchema = z.string().max(50, 'must not exceed 50 characters');
+const labelSchema = z.string().max(WORKOUT_LABEL_MAX, `must not exceed ${WORKOUT_LABEL_MAX} characters`);
 const weightSchema = z.number().finite().min(0, 'must be a non-negative number');
 const repsSchema = z.number().int().min(0, 'must be a non-negative integer');
 const isoDateSchema = z.string().refine(v => isValidISO(v), 'must be an ISO 8601 formatted date string');

@@ -6,6 +6,8 @@ const { NO_REFERENCE_ERROR, WRONG_VALUE_ERROR } = SqlError;
 import { authenticateToken } from "./auth";
 import { User } from '../types';
 import * as store from '../services/workouts';
+import { parseBody, parseParams } from '../utils/validate';
+import { groupBodySchema, moveMovementBodySchema, movementParamsSchema, orderBodySchema, sectionParamsSchema } from '../schemas/workouts';
 
 const router = Router();
 router.use(authenticateToken);
@@ -13,6 +15,40 @@ router.use(authenticateToken);
 // Movements are owned transitively: movement -> section -> user. Without confirming that
 // chain a valid token can reach another user's data by guessing sequential ids. Callers
 // report a 404 rather than a 403 so ids stay unenumerable.
+
+// PUT the full order of one section's exercises
+router.put('/section/:sectionId/order', async (req, res): Promise<any> => {
+    const { sectionId } = parseParams(sectionParamsSchema, req);
+    const { ids } = parseBody(orderBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    if (!await store.reorderMovements(uuid, sectionId, ids)) {
+        return res.status(404).json({ message: `Section with id ${sectionId} or one of its exercises not found` });
+    }
+    res.status(200).json({ data: { ids }, message: `Successfully reordered movements of section with id ${sectionId}` });
+})
+
+// Turns exercises into variations of a new exercise (label) or an existing one (targetMovementId)
+router.post('/group', async (req, res): Promise<any> => {
+    const body = parseBody(groupBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.groupMovements(uuid, body);
+    if (!data) {
+        return res.status(404).json({ message: 'One or more movements not found' });
+    }
+    res.status(200).json({ data, message: `Successfully grouped ${body.movementIds.length} movements as variations` });
+})
+
+// Moves an exercise, with its variations and history, to a section
+router.post('/:movementId/move', async (req, res): Promise<any> => {
+    const { movementId } = parseParams(movementParamsSchema, req);
+    const { sectionId, position } = parseBody(moveMovementBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.moveMovement(uuid, movementId, sectionId, position);
+    if (!data) {
+        return res.status(404).json({ message: 'Movement or section not found' });
+    }
+    res.status(200).json({ data: { movementId, sectionId, position: data.position }, message: `Successfully moved movement with id ${movementId}` });
+})
 
 // POST
 router.post('/:sectionId', async (req, res): Promise<any> => {

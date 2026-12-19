@@ -20,13 +20,15 @@ export async function userExists(uuid: string): Promise<boolean> {
 /** Insert a new section owned by uuid. Returns the new section_id. */
 export async function createSection(uuid: string, label: string): Promise<number> {
     const [result] = await pool.query<ResultSetHeader>(`
-        INSERT INTO sections (user_uuid, label)
-        VALUES (UUID_TO_BIN(?), ?)
-    `, [uuid, label]);
+        INSERT INTO sections (user_uuid, label, position)
+        SELECT UUID_TO_BIN(?), ?, COALESCE(MAX(position) + 1, 0)
+        FROM sections
+        WHERE user_uuid = UUID_TO_BIN(?)
+    `, [uuid, label, uuid]);
     return result.insertId;
 }
 
-/** All sections owned by uuid, with is_open normalized from 0/1 to a JS boolean. */
+/** All sections owned by uuid in display order, with is_open normalized from 0/1 to a JS boolean. */
 export async function listSectionsForUser(uuid: string): Promise<SectionSummary[]> {
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT
@@ -35,6 +37,7 @@ export async function listSectionsForUser(uuid: string): Promise<SectionSummary[
             is_open AS showItems
         FROM sections
         WHERE user_uuid = UUID_TO_BIN(?)
+        ORDER BY position, section_id
     `, [uuid]);
     return rows.map((row) => ({
         id: row.id as number,

@@ -188,11 +188,11 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(body.message, 'Label must be a string');
       });
 
-      await t.test('rejects a label over 50 characters', async () => {
+      await t.test('rejects a label over 150 characters', async () => {
         const user = await db.createTestUser();
-        const { status, body } = await postSection(baseUrl, user, { label: 'x'.repeat(51) });
+        const { status, body } = await postSection(baseUrl, user, { label: 'x'.repeat(151) });
         assert.equal(status, 400);
-        assert.equal(body.message, 'Label must not exceed 50 characters');
+        assert.equal(body.message, 'Label must not exceed 150 characters');
       });
     });
 

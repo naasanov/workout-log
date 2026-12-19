@@ -10,12 +10,13 @@
 // its schema is deeply nested, and models select by tool name more
 // reliably than by an enum discriminator.
 import { z } from 'zod';
+import { WORKOUT_LABEL_MAX } from '../shared/pure/limits';
 
 // Mirrors utils/validation.ts's validateId: a positive integer id.
 const idSchema = z.number().int().positive();
 
 // Mirrors utils/validation.ts's validateLabel (sections/movements/variations).
-const labelSchema = z.string().min(1).max(50);
+const labelSchema = z.string().min(1).max(WORKOUT_LABEL_MAX);
 
 // A bare 'YYYY-MM-DD' or a full ISO datetime string -- mirrors how
 // services/bodyWeight/store.ts and services/workouts/variations.ts both
@@ -437,7 +438,7 @@ export const RESOURCE_DESCRIPTIONS: Record<ResourceName, ResourceDescription> = 
     ops: ['create', 'update', 'delete'],
     fields: [
       { name: 'id', type: 'integer > 0', required: false, notes: 'Required for update/delete.' },
-      { name: 'label', type: 'string, 1-50 chars', required: true },
+      { name: 'label', type: 'string, 1-150 chars', required: true },
       { name: 'current_label', type: 'string', required: false, notes: 'Required for update: the section\'s label before the change.' },
       { name: 'is_open', type: 'boolean', required: false, notes: 'Whether the section is expanded in the UI.' },
       { name: 'movement_count', type: 'integer >= 0', required: false, notes: 'Delete only: movements destroyed alongside it.' },
@@ -451,8 +452,8 @@ export const RESOURCE_DESCRIPTIONS: Record<ResourceName, ResourceDescription> = 
     fields: [
       { name: 'id', type: 'integer > 0', required: false, notes: 'Required for update/delete.' },
       { name: 'section_id', type: 'integer > 0, or "ref:<name>"', required: false, notes: 'Required for create; the owning section. In a batch, "ref:<name>" targets an earlier section.create item\'s ref.' },
-      { name: 'section_name', type: 'string, 1-50 chars', required: true, notes: 'The owning section\'s display name, from list_resources or from the section.create item. Shown to the user in place of section_id.' },
-      { name: 'label', type: 'string, 1-50 chars', required: true },
+      { name: 'section_name', type: 'string, 1-150 chars', required: true, notes: 'The owning section\'s display name, from list_resources or from the section.create item. Shown to the user in place of section_id.' },
+      { name: 'label', type: 'string, 1-150 chars', required: true },
       { name: 'current_label', type: 'string', required: false, notes: 'Required for update: the exercise\'s label before the change.' },
       { name: 'variation_count', type: 'integer >= 0', required: false, notes: 'Delete only: variations destroyed alongside it.' },
       { name: 'ref', type: 'string, letters/digits/underscore, max 32 chars', required: false, notes: 'Create only, in a batch: names this item so a later variation.create can target it via movement_id: "ref:<name>".' },
@@ -464,8 +465,8 @@ export const RESOURCE_DESCRIPTIONS: Record<ResourceName, ResourceDescription> = 
     fields: [
       { name: 'id', type: 'integer > 0', required: false, notes: 'Required for update/delete.' },
       { name: 'movement_id', type: 'integer > 0, or "ref:<name>"', required: false, notes: 'Required for create; the owning exercise. In a batch, "ref:<name>" targets an earlier movement.create item\'s ref.' },
-      { name: 'exercise_name', type: 'string, 1-50 chars', required: true, notes: 'The owning exercise\'s display name, from list_resources or from the movement.create item. Shown to the user in place of movement_id.' },
-      { name: 'label', type: 'string, 1-50 chars', required: false },
+      { name: 'exercise_name', type: 'string, 1-150 chars', required: true, notes: 'The owning exercise\'s display name, from list_resources or from the movement.create item. Shown to the user in place of movement_id.' },
+      { name: 'label', type: 'string, 1-150 chars', required: false },
       { name: 'current_label', type: 'string', required: false, notes: 'Required for update: the variation\'s label before the change.' },
       { name: 'current_weight', type: 'number >= 0 or null', required: false, notes: 'Update only: the stored weight being replaced.' },
       { name: 'current_reps', type: 'integer >= 0', required: false, notes: 'Update only: the stored reps being replaced.' },

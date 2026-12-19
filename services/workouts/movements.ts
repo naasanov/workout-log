@@ -29,9 +29,11 @@ export async function ownsMovement(uuid: string, movementId: string): Promise<bo
 export async function createMovement(sectionId: string, label: string): Promise<number> {
     return withTransaction(async (conn) => {
         const [result] = await conn.query<ResultSetHeader>(`
-            INSERT INTO movements (section_id, label)
-            VALUES (?, ?)
-        `, [sectionId, label]);
+            INSERT INTO movements (section_id, label, position)
+            SELECT ?, ?, COALESCE(MAX(position) + 1, 0)
+            FROM movements
+            WHERE section_id = ?
+        `, [sectionId, label, sectionId]);
         const id = result.insertId;
         await conn.query<ResultSetHeader>(`
             INSERT INTO variations (movement_id, label)
@@ -41,12 +43,13 @@ export async function createMovement(sectionId: string, label: string): Promise<
     });
 }
 
-/** All movements in a section. Callers must verify ownership (ownsSection) first. */
+/** All movements in a section, in display order. Callers must verify ownership (ownsSection) first. */
 export async function listMovementsForSection(sectionId: string): Promise<MovementSummary[]> {
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT movement_id as id, label
         FROM movements
         WHERE section_id = ?
+        ORDER BY position, movement_id
     `, [sectionId]);
     return rows as MovementSummary[];
 }

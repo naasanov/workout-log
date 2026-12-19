@@ -8,7 +8,7 @@ export type TreeVariation = { id: number; label: string; weight: number | null; 
 export type TreeMovement = { id: number; label: string; variations: TreeVariation[] };
 export type TreeSection = { id: number; label: string; movements: TreeMovement[] };
 
-/** Every section owned by uuid with its exercises and their variations, in insertion order. */
+/** Every section owned by uuid with its exercises and their variations, in display order. */
 export async function getWorkoutTree(uuid: string): Promise<TreeSection[]> {
     const [rows] = await pool.query<RowDataPacket[]>(`
         SELECT
@@ -19,7 +19,7 @@ export async function getWorkoutTree(uuid: string): Promise<TreeSection[]> {
         LEFT JOIN movements m ON m.section_id = s.section_id
         LEFT JOIN variations v ON v.movement_id = m.movement_id
         WHERE s.user_uuid = UUID_TO_BIN(?)
-        ORDER BY s.section_id, m.movement_id, v.variation_id
+        ORDER BY s.position, s.section_id, m.position, m.movement_id, v.position, v.variation_id
     `, [uuid]);
 
     const sections = new Map<number, TreeSection>();

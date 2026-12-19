@@ -58,7 +58,7 @@ const MALFORMED_PAYLOADS = [
   { type: 'body_weight_entry.create', weight: 0 }, // weight must be > 0
   { type: 'habit.create', name: '' }, // name must be non-empty
   { type: 'habit.create', name: 'x'.repeat(101) }, // name too long
-  { type: 'section.create', label: 'x'.repeat(51) }, // label too long
+  { type: 'section.create', label: 'x'.repeat(151) }, // label too long
   { type: 'section.delete', id: 3, label: 'Push Day' }, // missing cascade counts
   { type: 'movement.create', label: 'Bench Press' }, // missing section_id
   { type: 'movement.create', section_id: 3, label: 'Bench Press' }, // missing section_name

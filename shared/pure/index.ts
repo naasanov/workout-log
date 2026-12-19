@@ -4,3 +4,4 @@ export * from './units';
 export * from './oneRepMax';
 export * from './macros';
 export * from './deletedUser';
+export * from './limits';

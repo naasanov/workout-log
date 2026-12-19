@@ -7,6 +7,8 @@ const { NO_REFERENCE_ERROR } = SqlError;
 import { authenticateToken } from "./auth";
 import { User } from '../types';
 import * as store from '../services/workouts';
+import { parseBody, parseParams } from '../utils/validate';
+import { moveVariationBodySchema, movementParamsSchema, orderBodySchema, variationParamsSchema } from '../schemas/workouts';
 
 const router = Router();
 router.use(authenticateToken);
@@ -14,6 +16,29 @@ router.use(authenticateToken);
 // Variations are owned transitively: variation -> movement -> section -> user. Every route
 // must confirm that chain, otherwise a valid token can read or edit another user's data by
 // guessing sequential ids. Callers report a 404 rather than a 403 so ids stay unenumerable.
+
+// PUT the full order of one exercise's variations
+router.put('/movement/:movementId/order', async (req, res): Promise<any> => {
+    const { movementId } = parseParams(movementParamsSchema, req);
+    const { ids } = parseBody(orderBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    if (!await store.reorderVariations(uuid, movementId, ids)) {
+        return res.status(404).json({ message: `Movement with id ${movementId} or one of its variations not found` });
+    }
+    res.status(200).json({ data: { ids }, message: `Successfully reordered variations of movement with id ${movementId}` });
+})
+
+// Moves a variation, with its history, to another exercise
+router.post('/:variationId/move', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const { movementId, position } = parseBody(moveVariationBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await store.moveVariation(uuid, variationId, movementId, position);
+    if (!data) {
+        return res.status(404).json({ message: 'Variation or movement not found' });
+    }
+    res.status(200).json({ data: { variationId, movementId, position: data.position }, message: `Successfully moved variation with id ${variationId}` });
+})
 
 // POST
 router.post('/:movementId', async (req, res): Promise<any> => {
