@@ -242,7 +242,7 @@ export async function getUsageReport(
   const [totalsRows] = await pool.query<RowDataPacket[]>(
     `SELECT${USAGE_STATS_SELECT}
      FROM ai_usage
-     WHERE created_at >= ? AND created_at ${toOperator} ? ${userFilter}`,
+     WHERE ai_usage.created_at >= ? AND ai_usage.created_at ${toOperator} ? ${userFilter}`,
     rangeParams,
   );
 
@@ -250,10 +250,10 @@ export async function getUsageReport(
   // string regardless of how the mysql2 driver would otherwise box a DATE
   // value as a JS Date.
   const [dailyRows] = await pool.query<RowDataPacket[]>(
-    `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day,${USAGE_STATS_SELECT}
+    `SELECT DATE_FORMAT(ai_usage.created_at, '%Y-%m-%d') AS day,${USAGE_STATS_SELECT}
      FROM ai_usage
-     WHERE created_at >= ? AND created_at ${toOperator} ? ${userFilter}
-     GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+     WHERE ai_usage.created_at >= ? AND ai_usage.created_at ${toOperator} ? ${userFilter}
+     GROUP BY DATE_FORMAT(ai_usage.created_at, '%Y-%m-%d')
      ORDER BY day ASC`,
     rangeParams,
   );
@@ -299,12 +299,12 @@ export async function getDailyUserCosts(from: string, to: string): Promise<Daily
   const { fromValue, toValue, toOperator } = resolveRange(from, to);
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT
-       DATE_FORMAT(created_at, '%Y-%m-%d') AS day,
+       DATE_FORMAT(ai_usage.created_at, '%Y-%m-%d') AS day,
        COALESCE(BIN_TO_UUID(user_uuid), '${DELETED_USER_UUID}') AS userUuid,
        COALESCE(SUM(cost_usd), 0) AS costUsd
      FROM ai_usage
-     WHERE created_at >= ? AND created_at ${toOperator} ?
-     GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d'), user_uuid`,
+     WHERE ai_usage.created_at >= ? AND ai_usage.created_at ${toOperator} ?
+     GROUP BY DATE_FORMAT(ai_usage.created_at, '%Y-%m-%d'), user_uuid`,
     [fromValue, toValue],
   );
   return rows.map((row) => ({
