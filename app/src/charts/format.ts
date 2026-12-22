@@ -32,6 +32,11 @@ export function fmtMonthShort(ms: number, first = false): string {
   return m === 0 || first ? `${MONTHS[m]} '${String(d.getUTCFullYear()).slice(2)}` : MONTHS[m];
 }
 
+/** True when ms starts a new year relative to the previous label, so month axes mark every year boundary. */
+export function newYear(prevMs: number | undefined, ms: number): boolean {
+  return prevMs == null || new Date(prevMs).getUTCFullYear() !== new Date(ms).getUTCFullYear();
+}
+
 export function fmtNum(v: number, digits = 0): string {
   const fixed = v.toFixed(digits);
   const [int, frac] = fixed.split('.');

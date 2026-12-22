@@ -7,7 +7,7 @@ import { bucketDays, bucketTitle, fmtCal, avgMacros, type Bucket } from './bucke
 import { ChartCanvas } from './ChartCanvas';
 import { useChartColors, type ChartColors } from './colors';
 import { NUTRITION_GOALS, type NutritionDay } from './fakeData';
-import { bandLabelIndices, clamp, fmtDay, fmtMonthShort, textWidth, yAxis } from './format';
+import { bandLabelIndices, clamp, fmtDay, fmtMonthShort, newYear, textWidth, yAxis } from './format';
 import { AXIS_FONT, Crosshair, YGrid, SvgText } from './parts';
 import { ChartEmpty } from './states';
 
@@ -212,7 +212,7 @@ export function MacroStacked({ days, height = 220, testID }: StackProps) {
         })}
         {idx.map((i, n) => (
           <SvgText key={i} x={clamp(g.cx(i), 20, w - 20)} y={height - 8} fontSize={AXIS_FONT} fill={c.axisText} textAnchor="middle">
-            {buckets[i].kind === 'month' ? fmtMonthShort(buckets[i].start, n === 0) : fmtDay(buckets[i].start)}
+            {buckets[i].kind === 'month' ? fmtMonthShort(buckets[i].start, newYear(n === 0 ? undefined : buckets[idx[n - 1]].start, buckets[i].start)) : fmtDay(buckets[i].start)}
           </SvgText>
         ))}
         {active != null ? <Crosshair x={g.cx(active)} y0={TOP} y1={g.y(0)} c={c} /> : null}

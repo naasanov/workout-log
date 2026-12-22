@@ -4,7 +4,7 @@ import { bucketAvgLabel, bucketDays, bucketTitle, fmtCal, type Bucket } from './
 import { ChartCanvas } from './ChartCanvas';
 import { useChartColors } from './colors';
 import type { NutritionDay } from './fakeData';
-import { bandLabelIndices, clamp, fmtDay, fmtMonthShort, textWidth, yAxis } from './format';
+import { bandLabelIndices, clamp, fmtDay, fmtMonthShort, newYear, textWidth, yAxis } from './format';
 import { AXIS_FONT, Crosshair, GoalLine, YGrid, SvgText } from './parts';
 import { ChartEmpty } from './states';
 
@@ -75,7 +75,7 @@ export function CalorieBars({ days, goal, mode = 'over', height = 220, testID }:
           const t = textWidth(buckets[i].kind === 'month' ? 'Mar' : 'Mar 30');
           const x = clamp(g.cx(i), t / 2, w - t / 2);
           const b = buckets[i];
-          const text = b.kind === 'month' ? fmtMonthShort(b.start, n === 0) : fmtDay(b.start);
+          const text = b.kind === 'month' ? fmtMonthShort(b.start, newYear(n === 0 ? undefined : buckets[idx[n - 1]].start, b.start)) : fmtDay(b.start);
           return (
             <SvgText key={i} x={x} y={height - 8} fontSize={AXIS_FONT} fill={c.axisText} textAnchor="middle">
               {text}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, View, useWindowDimensions } from 'react-native';
 import { AssistantButton, Icon, TABS, TabBar, Text, type TabKey } from '@/components';
 import { PhoneFrame } from '../ui';
 import { PillStrip as StackPills, TrayPill, WorkoutPill } from '@/components/domain/Pills';
@@ -34,9 +34,10 @@ function FakeContent() {
   );
 }
 
-/** A tab bar with a 64px notch in the middle where the assistant button rises; the last tab's label shortens to fit. */
+/** A tab bar with a 64px notch in the middle where the assistant button rises; the last tab's label shortens to fit under 360px. */
 function DockedTabBar({ active, testID }: { active: TabKey; testID: string }) {
   const { colors } = useTheme();
+  const narrow = useWindowDimensions().width < 360;
   const tab = (t: (typeof TABS)[number]) => {
     const selected = t.key === active;
     return (
@@ -45,7 +46,7 @@ function DockedTabBar({ active, testID }: { active: TabKey; testID: string }) {
           <Icon name={selected ? t.activeIcon : t.icon} size={22} color={selected ? 'onPrimaryContainer' : 'textMuted'} />
         </View>
         <Text variant="caption" color={selected ? 'text' : 'textMuted'} numberOfLines={1} style={{ fontWeight: selected ? '600' : '400', fontSize: 11 }}>
-          {t.key === 'weight' ? 'Weight' : t.label}
+          {t.key === 'weight' && narrow ? 'Weight' : t.label}
         </Text>
       </Pressable>
     );
