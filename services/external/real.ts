@@ -4,7 +4,7 @@ import { searchUsdaOrOff, fetchUsdaPortions, lookupBarcodeFromOff } from '../nut
 import { isFatSecretConfiguredLive, callApiLive } from '../nutrition/fatsecret';
 import { fetchMenuDayLive, fetchRecipeLive } from '../nutrition/unc/scrape';
 import { getActualCostReport } from '../nutrition/openaiCosts';
-import type { Externals, GithubIssueInput, GithubIssueResult, GoogleAuthService, EmailService } from './types';
+import type { Externals, GithubIssueInput, GithubIssueResult, GithubCommentInput, GithubCommentResult, GoogleAuthService, EmailService } from './types';
 
 async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueResult> {
   const res = await fetch(`https://api.github.com/repos/${input.repo}/issues`, {
@@ -22,6 +22,23 @@ async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueRe
   const data = (await res.json()) as { number?: number };
   if (typeof data.number !== 'number') return { ok: false };
   return { ok: true, number: data.number };
+}
+
+async function createGithubIssueComment(input: GithubCommentInput): Promise<GithubCommentResult> {
+  const res = await fetch(`https://api.github.com/repos/${input.repo}/issues/${input.issue}/comments`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    body: JSON.stringify({ body: input.body }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) return { ok: false, status: res.status };
+  const data = (await res.json().catch(() => ({}))) as { html_url?: unknown };
+  return { ok: true, url: typeof data.html_url === 'string' ? data.html_url : null };
 }
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -175,6 +192,7 @@ export const realExternals: Externals = {
   github: {
     isConfigured: () => !!process.env.GITHUB_TOKEN,
     createIssue: createGithubIssue,
+    createIssueComment: createGithubIssueComment,
   },
   google: realGoogle,
   email: realEmail,

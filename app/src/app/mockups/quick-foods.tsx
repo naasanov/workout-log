@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { Card, Drawer, Text } from '@/components';
+import { Card, Drawer, Text, ToastProvider } from '@/components';
+import { FeedbackButton } from '@/feedback/FeedbackButton';
 import { useIsDesktop, useTheme } from '@/theme';
 import { AddFoodBody, type BodyConfig } from '@/mockups/quickFoods/AddFoodBody';
 import { MockDay } from '@/mockups/quickFoods/MockDay';
@@ -74,14 +75,18 @@ export default function QuickFoodsMockup() {
   };
 
   return (
+    <ToastProvider bottomOffset={24}>
     <ScrollView testID="qf-page" style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 16, alignSelf: 'center', width: '100%', maxWidth: 1040 }}>
-      <View style={{ gap: 4 }}>
-        <Text variant="title" accessibilityRole="header">
-          Quick foods mockup
-        </Text>
-        <Text variant="caption" color="textMuted">
-          Static, no server. Pick a state; light or dark follows the system setting.
-        </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ gap: 4, flex: 1 }}>
+          <Text variant="title" accessibilityRole="header">
+            Quick foods mockup
+          </Text>
+          <Text variant="caption" color="textMuted">
+            Static, no server. Pick a state; light or dark follows the system setting.
+          </Text>
+        </View>
+        <FeedbackButton />
       </View>
       <View testID="qf-switcher" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {STATES.map((s) => (
@@ -142,5 +147,6 @@ export default function QuickFoodsMockup() {
         <AddFoodBody key={`${stateId}-${run}`} config={config} height={drawerBody} />
       </Drawer>
     </ScrollView>
+    </ToastProvider>
   );
 }

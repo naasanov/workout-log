@@ -47,10 +47,19 @@ export interface GithubIssueInput {
 
 export type GithubIssueResult = { ok: true; number: number } | { ok: false; status?: number };
 
-/** GitHub issue creation for feedback submissions. */
+export interface GithubCommentInput {
+  repo: string;
+  issue: number;
+  body: string;
+}
+
+export type GithubCommentResult = { ok: true; url: string | null } | { ok: false; status?: number };
+
+/** GitHub issue creation and comments for feedback submissions. */
 export interface GithubService {
   isConfigured(): boolean;
   createIssue(input: GithubIssueInput): Promise<GithubIssueResult>;
+  createIssueComment(input: GithubCommentInput): Promise<GithubCommentResult>;
 }
 
 export interface GoogleIdentity {

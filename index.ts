@@ -17,6 +17,7 @@ import habits from './routes/habits';
 import nutrition from './routes/nutrition';
 import chat from './routes/chat';
 import feedback from './routes/feedback';
+import uiFeedback from './routes/uiFeedback';
 import feedbackAttachments from './routes/feedbackAttachments';
 import apiV1 from './routes/apiV1';
 import flags from './routes/flags';
@@ -65,6 +66,7 @@ app.use('/api/chat', chat);
 // proxy can fetch a screenshot by its unguessable token with no auth.
 app.use('/api/feedback/attachments', feedbackAttachments);
 app.use('/api/feedback', feedback);
+app.use('/api/ui-feedback', uiFeedback);
 app.use('/api/v1', apiV1);
 app.use('/api/flags', flags);
 app.use('/api/usage', usage);

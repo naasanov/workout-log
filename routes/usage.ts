@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticateToken } from './auth';
 import {
-  getUserEmail,
   getUsageReport,
   getDailyUserCosts,
   apportionBilledCost,
@@ -12,6 +11,7 @@ import {
 import { external } from '../services/external';
 import handleSqlError from '../utils/handleSqlError';
 import { parseQuery } from '../utils/validate';
+import { callerIsOwner } from '../utils/owner';
 import { User } from '../types';
 import type { UsageReport } from '../shared/nutritionUsage';
 
@@ -28,13 +28,6 @@ const usageQuerySchema = z.object({
   to: bareDate.optional(),
   userUuid: z.string().regex(UUID_FORMAT, 'must be a valid uuid').optional(),
 });
-
-// OWNER_EMAIL holds the owner's email or user uuid, compared case-insensitively.
-function isOwner(ownerId: string, userUuid: string, userEmail: string | null): boolean {
-  const target = ownerId.trim().toLowerCase();
-  if (userEmail && userEmail.toLowerCase() === target) return true;
-  return userUuid.toLowerCase() === target;
-}
 
 function defaultFrom(): string {
   const d = new Date(Date.now() - (DEFAULT_RANGE_DAYS - 1) * 24 * 60 * 60 * 1000);
@@ -57,8 +50,7 @@ router.get('/', async (req, res): Promise<any> => {
   const to = query.to ?? defaultTo();
 
   try {
-    const ownerId = process.env.OWNER_EMAIL;
-    const owner = !!ownerId && isOwner(ownerId, uuid, await getUserEmail(uuid));
+    const owner = await callerIsOwner(uuid);
 
     if (!owner) {
       if (query.userUuid && query.userUuid.toLowerCase() !== uuid.toLowerCase()) {

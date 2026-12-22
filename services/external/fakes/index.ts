@@ -3,7 +3,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import type { EmailMessage, Externals, GithubIssueInput, GoogleIdentity } from '../types';
+import type { EmailMessage, Externals, GithubIssueInput, GithubCommentInput, GoogleIdentity } from '../types';
 import type { UncMenuDay } from '../../nutrition/unc/scrape';
 import { fakeLanguageModel } from './llm';
 import {
@@ -18,8 +18,12 @@ export * from './fixtures';
 /** Issues "created" through the fake GitHub service, in order. */
 export const fakeGithubIssues: Array<GithubIssueInput & { number: number }> = [];
 
+/** Issue comments "posted" through the fake GitHub service, in order. */
+export const fakeGithubComments: GithubCommentInput[] = [];
+
 export function resetFakeGithub(): void {
   fakeGithubIssues.length = 0;
+  fakeGithubComments.length = 0;
 }
 
 /** Messages "sent" through the fake email service, in order. */
@@ -131,6 +135,10 @@ export const fakeExternals: Externals = {
       const number = 1000 + fakeGithubIssues.length + 1;
       fakeGithubIssues.push({ ...input, number });
       return { ok: true, number };
+    },
+    createIssueComment: async (input) => {
+      fakeGithubComments.push({ ...input });
+      return { ok: true, url: `https://github.com/${input.repo}/issues/${input.issue}#issuecomment-${fakeGithubComments.length}` };
     },
   },
   google: {

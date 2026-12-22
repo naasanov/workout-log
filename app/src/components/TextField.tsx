@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { TextInput, View, type KeyboardTypeOptions, type StyleProp, type ViewStyle } from 'react-native';
+import { TextInput, View, type KeyboardTypeOptions, type TextInputProps, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '@/theme';
 import { Text } from './Text';
 
@@ -13,12 +13,15 @@ type Props = {
   disabled?: boolean;
   secureTextEntry?: boolean;
   keyboardType?: KeyboardTypeOptions;
+  multiline?: boolean;
+  autoFocus?: boolean;
+  onKeyPress?: TextInputProps['onKeyPress'];
   testID?: string;
   style?: StyleProp<ViewStyle>;
 };
 
 /** Input text is 16px so iPhone Safari never zooms on focus; the error message names the problem. */
-export function TextField({ label, value, onChangeText, placeholder, error, helper, disabled, secureTextEntry, keyboardType, testID, style }: Props) {
+export function TextField({ label, value, onChangeText, placeholder, error, helper, disabled, secureTextEntry, keyboardType, multiline, autoFocus, onKeyPress, testID, style }: Props) {
   const { colors, radii } = useTheme();
   const [focused, setFocused] = useState(false);
   const borderColor = error ? colors.danger : focused ? colors.primary : colors.borderStrong;
@@ -37,10 +40,15 @@ export function TextField({ label, value, onChangeText, placeholder, error, help
         editable={!disabled}
         secureTextEntry={secureTextEntry}
         keyboardType={keyboardType}
+        multiline={multiline}
+        autoFocus={autoFocus}
+        onKeyPress={onKeyPress}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         style={{
-          minHeight: 48,
+          minHeight: multiline ? 120 : 48,
+          paddingVertical: multiline ? 12 : 0,
+          textAlignVertical: multiline ? 'top' : 'center',
           fontSize: 16,
           color: colors.text,
           backgroundColor: disabled ? colors.surfaceMuted : colors.surface,

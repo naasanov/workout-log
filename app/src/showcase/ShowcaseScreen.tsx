@@ -5,6 +5,7 @@ import { AssistantSheet, Text, ToastProvider } from '@/components';
 import { ThemeProvider, useTheme, type ColorScheme } from '@/theme';
 import { useColorScheme } from 'react-native';
 import { useRouter } from 'expo-router';
+import { FeedbackButton } from '@/feedback/FeedbackButton';
 import { ShowcaseContext } from './context';
 import { SECTIONS } from './sections';
 
@@ -23,6 +24,8 @@ function Header({ mode, onMode, onJump }: { mode: ColorScheme; onMode: (m: Color
         <Text variant={narrow ? 'heading' : 'title'} numberOfLines={1} style={{ flexShrink: 1, marginRight: 8 }}>
           Peak showcase
         </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: narrow ? 4 : 8 }}>
+        <FeedbackButton />
         <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceMuted, borderRadius: radii.pill, padding: 2 }}>
           {(['light', 'dark'] as const).map((m) => (
             <Pressable
@@ -38,6 +41,7 @@ function Header({ mode, onMode, onJump }: { mode: ColorScheme; onMode: (m: Color
               </Text>
             </Pressable>
           ))}
+        </View>
         </View>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="showcase-index" contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 8, gap: 6 }}>

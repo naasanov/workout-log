@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { WeightUnit } from '@shared/pure';
-import { Card, Text } from '@/components';
+import { Card, Text, ToastProvider } from '@/components';
+import { FeedbackButton } from '@/feedback/FeedbackButton';
 import { useIsDesktop, useTheme } from '@/theme';
 import {
   CalorieBars,
@@ -275,13 +276,17 @@ export default function ChartMockups() {
   const { colors } = useTheme();
   const [unit, setUnit] = useState<WeightUnit>('lb');
   return (
+    <ToastProvider bottomOffset={24}>
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView testID="charts-scroll" contentContainerStyle={{ paddingBottom: 64 }}>
         <View style={{ width: '100%', maxWidth: 1100, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 16, gap: 24 }}>
           <View style={{ gap: 8 }}>
-            <Text variant="display" accessibilityRole="header" testID="charts-title">
-              Chart mockups
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text variant="display" accessibilityRole="header" testID="charts-title" style={{ flexShrink: 1 }}>
+                Chart mockups
+              </Text>
+              <FeedbackButton />
+            </View>
             <Text color="textMuted">Each chart is its own card with the options to choose between. Every option is shown with 3 points, about 10, and over 2 years of daily data.</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <Text variant="label">Weight unit</Text>
@@ -296,5 +301,6 @@ export default function ChartMockups() {
         </View>
       </ScrollView>
     </SafeAreaView>
+    </ToastProvider>
   );
 }
