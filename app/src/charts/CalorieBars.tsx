@@ -71,11 +71,11 @@ export function CalorieBars({ days, goal, mode = 'over', height = 220, testID }:
           ? buckets.map((b, i) => (b.calories != null && b.calories > goal ? <Rect key={`o${i}`} x={g.cx(i) - g.bw / 2} y={goalY} width={g.bw} height={Math.max(base - goalY, 0)} fill={c.calories} /> : null))
           : null}
         <GoalLine y={goalY} x0={left} x1={w - RIGHT} top={TOP} bottom={base} label={`Goal ${fmtCal(goal)}`} color={c.goal} c={c} occupied={occupied} />
-        {idx.map((i) => {
+        {idx.map((i, n) => {
           const t = textWidth(buckets[i].kind === 'month' ? 'Mar' : 'Mar 30');
           const x = clamp(g.cx(i), t / 2, w - t / 2);
           const b = buckets[i];
-          const text = b.kind === 'month' ? fmtMonthShort(b.start) : fmtDay(b.start);
+          const text = b.kind === 'month' ? fmtMonthShort(b.start, n === 0) : fmtDay(b.start);
           return (
             <SvgText key={i} x={x} y={height - 8} fontSize={AXIS_FONT} fill={c.axisText} textAnchor="middle">
               {text}

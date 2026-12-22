@@ -8,7 +8,7 @@ import { bucketDays, bucketTitle, fmtCal, type Bucket } from './buckets';
 import { ChartCanvas } from './ChartCanvas';
 import { useChartColors } from './colors';
 import type { NutritionDay, WeighIn } from './fakeData';
-import { clamp, fmtNum, timeTicks, yAxis } from './format';
+import { clamp, DAY_MS, fmtNum, timeTicks, yAxis } from './format';
 import { ActiveDot, Crosshair, LinePath, XLabels, YGrid, YLabelsRight } from './parts';
 import { dotRadius, nearest, smoothTrend } from './series';
 import { ChartEmpty } from './states';
@@ -77,7 +77,18 @@ export function CaloriesWeight({ days, weights, unit = 'lb', variant = 'dual', h
     const r = dotRadius(w.length);
     const trendPts = w.map((p) => [g.x(p.date), g.yW(p.trend)] as [number, number]);
     const bw = (b: Bucket) => clamp((g.x(b.end) - g.x(b.start)) * 0.68, 2, 34);
-    const calPts = buckets.flatMap((b) => (b.calories == null ? [] : [[g.x((b.start + b.end) / 2), g.calNorm(b.calories)] as [number, number]]));
+    // Runs of consecutive logged buckets; an unlogged bucket ends a run so the line never passes through it.
+    const runs: [number, number][][] = [];
+    buckets.forEach((b) => {
+      if (b.calories == null) {
+        runs.push([]);
+        return;
+      }
+      if (!runs.length) runs.push([]);
+      runs[runs.length - 1].push([g.x((b.start + b.end) / 2), g.calNorm(b.calories)]);
+    });
+    const calRuns = runs.filter((r) => r.length > 0);
+    const calPts = calRuns.flat();
     return (
       <>
         {variant === 'dual' ? (
@@ -102,14 +113,19 @@ export function CaloriesWeight({ days, weights, unit = 'lb', variant = 'dual', h
           : null}
         {norm ? (
           <>
-            <LinePath points={calPts} color={c.calories} width={2.25} />
-            {calPts.length <= 14 ? calPts.map((p, i) => <Circle key={i} cx={p[0]} cy={p[1]} r={3.5} fill={c.calories} />) : null}
+            {calRuns.slice(1).map((r, i) => (
+              <LinePath key={`gap${i}`} points={[calRuns[i][calRuns[i].length - 1], r[0]]} color={c.calories} width={1.5} opacity={0.5} dash="2 4" />
+            ))}
+            {calRuns.map((r, i) => (
+              <LinePath key={`run${i}`} points={r} color={c.calories} width={2.25} />
+            ))}
+            {(calPts.length <= 14 ? calPts : calRuns.filter((r) => r.length === 1).flat()).map((p, i) => <Circle key={i} cx={p[0]} cy={p[1]} r={3.5} fill={c.calories} />)}
           </>
         ) : null}
         {!norm ? w.map((p, i) => <Circle key={i} cx={g.x(p.date)} cy={g.yW(p.value)} r={r} fill={c.weight} opacity={w.length > 60 ? 0.45 : 0.9} />) : null}
         <LinePath points={trendPts} color={c.weightTrend} width={2.5} />
         {norm && w.length <= 14 ? w.map((p, i) => <Circle key={i} cx={g.x(p.date)} cy={g.yW(p.trend)} r={3.5} fill={c.weightTrend} />) : null}
-        <XLabels ticks={timeTicks(t0, t1, g.x, width).filter((t) => t.x > left - 2 && t.x < width - right + 2)} y={height - 8} width={width} c={c} />
+        <XLabels ticks={timeTicks(t0, t1 - DAY_MS, g.x, width).filter((t) => t.x > left - 2 && t.x < width - right + 2)} y={height - 8} width={width} c={c} />
         {active != null ? (
           <>
             <Crosshair x={g.x(centers[active])} y0={TOP} y1={g.plotBottom} c={c} />
@@ -143,7 +159,7 @@ export function CaloriesWeight({ days, weights, unit = 'lb', variant = 'dual', h
       </View>
       {norm ? (
         <Text variant="caption" color="textSubtle">
-          Each line is scaled to its own range, so compare direction, not height.
+          Each line is scaled to its own range, so compare direction, not height. Dotted segments bridge days with nothing logged.
         </Text>
       ) : null}
     </View>

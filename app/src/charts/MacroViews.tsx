@@ -210,9 +210,9 @@ export function MacroStacked({ days, height = 220, testID }: StackProps) {
             return <Rect key={`${i}${m}`} x={g.cx(i) - g.bw / 2} y={y1} width={g.bw} height={Math.max(h - (g.bw > 6 ? 1 : 0), 0)} fill={colorOf(m, c)} />;
           });
         })}
-        {idx.map((i) => (
+        {idx.map((i, n) => (
           <SvgText key={i} x={clamp(g.cx(i), 20, w - 20)} y={height - 8} fontSize={AXIS_FONT} fill={c.axisText} textAnchor="middle">
-            {buckets[i].kind === 'month' ? fmtMonthShort(buckets[i].start) : fmtDay(buckets[i].start)}
+            {buckets[i].kind === 'month' ? fmtMonthShort(buckets[i].start, n === 0) : fmtDay(buckets[i].start)}
           </SvgText>
         ))}
         {active != null ? <Crosshair x={g.cx(active)} y0={TOP} y1={g.y(0)} c={c} /> : null}

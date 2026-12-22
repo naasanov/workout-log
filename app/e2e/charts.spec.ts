@@ -79,6 +79,41 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(result.clipped).toEqual([]);
     });
 
+    test('long-range axes put the year on the first tick and every January', async ({ page }) => {
+      const labels = async (id: string) => {
+        const plot = page.getByTestId(id);
+        await plot.scrollIntoViewIfNeeded();
+        return plot.locator('svg text').evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+      };
+      const MONTH = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)( '\d\d)?$/;
+      for (const id of ['calories-over-years', 'calories-band-years', 'macros-stacked-years', 'cw-dual-years', 'cw-norm-years', 'cw-stacked-years', 'weight-dots-years-plot', 'weight-trend-years-plot', 'lift-weight-years-plot']) {
+        const axis = (await labels(id)).filter((t) => MONTH.test(t));
+        expect(axis.length, id).toBeGreaterThan(1);
+        expect(axis[0], `${id} first tick`).toMatch(/ '\d\d$/);
+        for (const t of axis) if (t.startsWith('Jan')) expect(t, `${id} January`).toMatch(/ '\d\d$/);
+      }
+    });
+
+    test('lift dates match between axis, caption and details', async ({ page }) => {
+      const axis = await page.getByTestId('lift-weight-few-plot').locator('svg text').evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+      expect(axis).toContain('Dec 6');
+      expect(axis).toContain('Dec 19');
+      expect(axis).not.toContain('Dec 7');
+      await expect(page.getByTestId('lift-weight-few-caption')).toContainText('Dec 6 to Dec 19');
+    });
+
+    test('goal reached sits with the weight examples, not under loading and empty', async ({ page }) => {
+      await expect(page.getByTestId('density-weight-examples').getByTestId('weight-reached')).toBeAttached();
+      await expect(page.getByTestId('density-weight-states').getByTestId('weight-reached')).toHaveCount(0);
+    });
+
+    test('calories lines break at unlogged days', async ({ page }) => {
+      const plot = page.getByTestId('cw-norm-some');
+      await plot.scrollIntoViewIfNeeded();
+      // The 14-day sample has 4 unlogged days, so there are several solid runs and dotted bridges.
+      expect(await plot.locator('svg path[stroke-dasharray="2 4"]').count()).toBeGreaterThan(0);
+    });
+
     test('hover or tap shows the value at a point', async ({ page }, info) => {
       for (const id of ['calories-over-some', 'weight-dots-some-plot', 'lift-weight-some-plot', 'cw-dual-some', 'macros-stacked-some']) {
         const hit = page.getByTestId(`${id}-hit`);

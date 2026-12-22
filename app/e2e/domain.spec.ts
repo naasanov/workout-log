@@ -145,6 +145,37 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('widget-weight-target-trend')).toBeVisible();
     });
 
+    test('variant C button rises between the tabs without covering one', async ({ page }) => {
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.getByTestId('stack-c').scrollIntoViewIfNeeded();
+        const button = await page.getByTestId('stack-c-assistant').boundingBox();
+        expect(button).not.toBeNull();
+        for (const key of ['home', 'workouts', 'nutrition', 'weight']) {
+          const tab = await page.getByTestId(`stack-c-tabs-${key}`).boundingBox();
+          expect(tab).not.toBeNull();
+          const overlaps = button!.x < tab!.x + tab!.width && button!.x + button!.width > tab!.x && button!.y < tab!.y + tab!.height && button!.y + button!.height > tab!.y;
+          expect(overlaps, `${key} tab at ${width}px`).toBe(false);
+        }
+      }
+    });
+
+    test('variant B pills never truncate at 320', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await page.getByTestId('stack-b').scrollIntoViewIfNeeded();
+      for (const id of ['pill-workout', 'pill-tray']) {
+        const label = page.getByTestId('stack-b').getByTestId(id).locator('div[dir]').last();
+        const clipped = await label.evaluate((el) => el.scrollWidth > el.clientWidth);
+        expect(clipped, id).toBe(false);
+      }
+    });
+
+    test('the open-by-default proposal card shows its tree', async ({ page }) => {
+      await page.getByTestId('proposal-editing').scrollIntoViewIfNeeded();
+      await expect(page.getByTestId('proposal-editing-header')).toHaveAttribute('aria-label', /^Hide details/);
+      await expect(page.getByTestId('proposal-editing').getByText('Bench press, Barbell')).toBeVisible();
+    });
+
     test('showcase header links to the mockups', async ({ page }) => {
       await expect(page.getByTestId('link-mockup-charts')).toContainText('Chart mockups');
       await expect(page.getByTestId('link-mockup-quick-foods')).toContainText('Quick foods mockup');

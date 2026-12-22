@@ -43,12 +43,13 @@ export function AssistantSheet({ open, onClose, messages = SAMPLE_TRANSCRIPT, lo
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
-    if (Platform.OS === 'web') document.addEventListener('keydown', onKey);
+    // Capture phase, so Escape still closes while the composer (which stops key events) has focus.
+    if (Platform.OS === 'web') document.addEventListener('keydown', onKey, true);
     const focusTimer = setTimeout(() => input.current?.focus(), 60);
     return () => {
       sub.remove();
       clearTimeout(focusTimer);
-      if (Platform.OS === 'web') document.removeEventListener('keydown', onKey);
+      if (Platform.OS === 'web') document.removeEventListener('keydown', onKey, true);
     };
   }, [open, onClose]);
 
@@ -91,7 +92,7 @@ export function AssistantSheet({ open, onClose, messages = SAMPLE_TRANSCRIPT, lo
               placeholder="Ask about your day, or log something"
               placeholderTextColor={colors.textSubtle}
               multiline
-              style={{ flex: 1, minHeight: 48, maxHeight: 120, fontSize: 16, color: colors.text, backgroundColor: colors.surfaceMuted, borderRadius: radii.lg, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, outlineStyle: 'none' } as object}
+              style={{ flex: 1, minHeight: 48, maxHeight: 120, fontSize: 16, color: colors.text, backgroundColor: colors.surfaceMuted, borderRadius: radii.lg, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 13, lineHeight: 22, textAlignVertical: 'center', outlineStyle: 'none' } as object}
             />
             <IconButton icon="arrow-up" label="Send" filled color={draft.trim() ? 'primary' : 'textSubtle'} disabled={!draft.trim()} onPress={() => setDraft('')} testID={`${testID}-send`} style={{ height: 48, width: 48 }} />
           </View>

@@ -16,10 +16,13 @@ const MOCKUPS = [
 function Header({ mode, onMode, onJump }: { mode: ColorScheme; onMode: (m: ColorScheme) => void; onJump: (id: string) => void }) {
   const { colors, radii } = useTheme();
   const router = useRouter();
+  const narrow = useWindowDimensions().width < 360;
   return (
     <View testID="showcase-header" style={{ backgroundColor: colors.background, borderBottomWidth: 1, borderBottomColor: colors.border }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, minHeight: 56 }}>
-        <Text variant="title">Peak showcase</Text>
+        <Text variant={narrow ? 'heading' : 'title'} numberOfLines={1} style={{ flexShrink: 1, marginRight: 8 }}>
+          Peak showcase
+        </Text>
         <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceMuted, borderRadius: radii.pill, padding: 2 }}>
           {(['light', 'dark'] as const).map((m) => (
             <Pressable
@@ -28,7 +31,7 @@ function Header({ mode, onMode, onJump }: { mode: ColorScheme; onMode: (m: Color
               accessibilityRole="button"
               accessibilityState={{ selected: mode === m }}
               onPress={() => onMode(m)}
-              style={{ minHeight: 44, minWidth: 64, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, backgroundColor: mode === m ? colors.primary : 'transparent' }}
+              style={{ minHeight: 44, minWidth: narrow ? 52 : 64, paddingHorizontal: narrow ? 10 : 14, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, backgroundColor: mode === m ? colors.primary : 'transparent' }}
             >
               <Text variant="label" color={mode === m ? 'onPrimary' : 'textMuted'}>
                 {m === 'light' ? 'Light' : 'Dark'}

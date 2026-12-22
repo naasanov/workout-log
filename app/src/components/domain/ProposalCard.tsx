@@ -12,6 +12,8 @@ export type ProposalNode = { id: string; label: string; detail?: string; isNew?:
 export type ProposalStatus = 'open' | 'confirmed' | 'dismissed' | 'expired' | 'updated';
 
 type Props = {
+  /** Batches start with their tree open. */
+  defaultOpen?: boolean;
   /** The one-line summary, e.g. "New routine · 4 muscle groups · 12 exercises". */
   summary: string;
   detail?: string;
@@ -43,9 +45,9 @@ const RESOLVED: Record<Exclude<ProposalStatus, 'open'>, { icon: 'checkmark-circl
 };
 
 /** A compact confirm card. Batches open into an indented tree whose rows edit in place. */
-export function ProposalCard({ summary, detail, nodes, status = 'open', confirming, error, editingId, onConfirm, onDismiss, onRetry, onEditNode, onRenameNode, onDeleteNode, testID = 'proposal' }: Props) {
+export function ProposalCard({ summary, detail, nodes, status = 'open', confirming, error, editingId, onConfirm, onDismiss, onRetry, onEditNode, onRenameNode, onDeleteNode, defaultOpen = false, testID = 'proposal' }: Props) {
   const { colors, radii } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const batch = !!nodes && nodes.length > 0;
 
   if (status !== 'open') {

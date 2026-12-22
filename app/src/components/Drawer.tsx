@@ -11,11 +11,13 @@ type Props = {
   title: string;
   children: React.ReactNode;
   testID?: string;
+  /** Extra content pinned to the top of the screen above the dim, outside the sheet (mockup chrome). */
+  chrome?: React.ReactNode;
 };
 
 /** A bottom drawer on phones and a centered dialog from 900px wide. Opened by a button; closed by the
  * close button, a tap on the dim, or Android back. It has no drag gesture. */
-export function Drawer({ open, onClose, title, children, testID = 'drawer' }: Props) {
+export function Drawer({ open, onClose, title, children, testID = 'drawer', chrome }: Props) {
   const { colors, radii, elevation } = useTheme();
   const insets = useSafeAreaInsets();
   const desktop = useIsDesktop();
@@ -26,6 +28,7 @@ export function Drawer({ open, onClose, title, children, testID = 'drawer' }: Pr
         <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.scrim, opacity: progress }}>
           <Pressable testID={`${testID}-dim`} accessibilityLabel="Close" onPress={onClose} style={{ flex: 1 }} />
         </Animated.View>
+        {chrome ? <View style={{ position: 'absolute', top: insets.top, left: 0, right: 0, zIndex: 2 }}>{chrome}</View> : null}
         <Animated.View
           testID={testID}
           accessibilityViewIsModal

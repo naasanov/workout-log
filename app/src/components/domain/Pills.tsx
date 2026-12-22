@@ -4,10 +4,10 @@ import { Icon } from '../Icon';
 import { SkeletonBlock } from '../Skeleton';
 import { Text } from '../Text';
 
-type WorkoutPillProps = { elapsed: string; sets: number; name?: string; compact?: boolean; onPress?: () => void; testID?: string };
+type WorkoutPillProps = { elapsed: string; sets: number; name?: string; compact?: boolean; iconOnly?: boolean; onPress?: () => void; testID?: string };
 
 /** Shown on every other screen while a workout runs; tapping returns to it. */
-export function WorkoutPill({ elapsed, sets, name, compact, onPress, testID = 'pill-workout' }: WorkoutPillProps) {
+export function WorkoutPill({ elapsed, sets, name, compact, iconOnly, onPress, testID = 'pill-workout' }: WorkoutPillProps) {
   const { colors, radii, elevation } = useTheme();
   const setsText = `${sets} ${sets === 1 ? 'set' : 'sets'}`;
   return (
@@ -16,20 +16,22 @@ export function WorkoutPill({ elapsed, sets, name, compact, onPress, testID = 'p
       accessibilityRole="button"
       accessibilityLabel={`Workout running, ${elapsed}, ${setsText}. Return to workout`}
       onPress={onPress}
-      style={({ pressed }) => [{ minHeight: 44, maxWidth: '100%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: radii.pill, backgroundColor: colors.primary, opacity: pressed ? 0.88 : 1 }, elevation('low')]}
+      style={({ pressed }) => [{ minHeight: 44, maxWidth: '100%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: iconOnly ? 4 : 8, paddingHorizontal: iconOnly ? 12 : 14, borderRadius: radii.pill, backgroundColor: colors.primary, opacity: pressed ? 0.88 : 1 }, elevation('low')]}
     >
       <Icon name="timer-outline" size={20} color="onPrimary" />
-      <Text variant="label" color="onPrimary" numberOfLines={1} style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>
-        {compact ? elapsed : [name, elapsed, setsText].filter(Boolean).join(' · ')}
-      </Text>
+      {iconOnly ? null : (
+        <Text variant="label" color="onPrimary" numberOfLines={1} style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>
+          {compact ? elapsed : [name, elapsed, setsText].filter(Boolean).join(' · ')}
+        </Text>
+      )}
     </Pressable>
   );
 }
 
-type TrayPillProps = { count: number; kcal: number; compact?: boolean; onPress?: () => void; testID?: string };
+type TrayPillProps = { count: number; kcal: number; compact?: boolean; iconOnly?: boolean; onPress?: () => void; testID?: string };
 
 /** Shown while a tray holds items; tapping reopens the add-food drawer. */
-export function TrayPill({ count, kcal, compact, onPress, testID = 'pill-tray' }: TrayPillProps) {
+export function TrayPill({ count, kcal, compact, iconOnly, onPress, testID = 'pill-tray' }: TrayPillProps) {
   const { colors, radii, elevation } = useTheme();
   const kcalText = Math.round(kcal).toLocaleString('en-US');
   return (
@@ -38,11 +40,11 @@ export function TrayPill({ count, kcal, compact, onPress, testID = 'pill-tray' }
       accessibilityRole="button"
       accessibilityLabel={`Tray, ${count} ${count === 1 ? 'item' : 'items'}, ${kcalText} kcal. Open tray`}
       onPress={onPress}
-      style={({ pressed }) => [{ minHeight: 44, maxWidth: '100%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: radii.pill, backgroundColor: colors.primaryContainer, borderWidth: 1, borderColor: colors.primary, opacity: pressed ? 0.88 : 1 }, elevation('low')]}
+      style={({ pressed }) => [{ minHeight: 44, maxWidth: '100%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: iconOnly ? 4 : 8, paddingHorizontal: iconOnly ? 12 : 14, borderRadius: radii.pill, backgroundColor: colors.primaryContainer, borderWidth: 1, borderColor: colors.primary, opacity: pressed ? 0.88 : 1 }, elevation('low')]}
     >
       <Icon name="restaurant-outline" size={20} color="onPrimaryContainer" />
       <Text variant="label" numberOfLines={1} style={{ flexShrink: 1, color: colors.onPrimaryContainer, fontVariant: ['tabular-nums'] }}>
-        {compact ? `${count} · ${kcalText}` : `Tray · ${count} ${count === 1 ? 'item' : 'items'} · ${kcalText} kcal`}
+        {iconOnly ? String(count) : compact ? `${count} · ${kcalText}` : `Tray · ${count} ${count === 1 ? 'item' : 'items'} · ${kcalText} kcal`}
       </Text>
     </Pressable>
   );

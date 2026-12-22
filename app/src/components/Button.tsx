@@ -1,4 +1,5 @@
-import { ActivityIndicator, Pressable, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '@/theme';
 import { Icon, type IconName } from './Icon';
 import { Text, type TextColor } from './Text';
@@ -16,6 +17,18 @@ type Props = {
   testID?: string;
   style?: StyleProp<ViewStyle>;
 };
+
+/** A thick three-quarter ring in the label color; stays legible on every button variant in both themes. */
+function Spinner({ color }: { color: string }) {
+  const turn = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 800, easing: Easing.linear, useNativeDriver: false }));
+    loop.start();
+    return () => loop.stop();
+  }, [turn]);
+  const rotate = turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return <Animated.View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 3, borderColor: color, borderTopColor: 'transparent', transform: [{ rotate }] }} />;
+}
 
 /** 48px tall (never under the 44px tap minimum). Loading blocks presses and keeps the label's width. */
 export function Button({ label, onPress, variant = 'primary', loading = false, disabled = false, icon, fullWidth, testID, style }: Props) {
@@ -57,7 +70,7 @@ export function Button({ label, onPress, variant = 'primary', loading = false, d
         style,
       ]}
     >
-      {loading ? <ActivityIndicator size="small" color={spinnerColor} /> : icon ? <Icon name={icon} size={20} color={look.fg} /> : null}
+      {loading ? <Spinner color={spinnerColor} /> : icon ? <Icon name={icon} size={20} color={look.fg} /> : null}
       <Text variant="bodyStrong" color={look.fg}>
         {label}
       </Text>

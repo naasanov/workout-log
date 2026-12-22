@@ -93,7 +93,7 @@ export function WeightChart({ entries, unit = 'lb', goal = null, variant = 'dots
     const r = dotRadius(series.length);
     const trendPts = series.map((p) => [x(p.date), y(p.trend)] as [number, number]);
     const last = series[series.length - 1];
-    const occupied = series.flatMap((p) => [{ x0: x(p.date) - 4, x1: x(p.date) + 4, y0: y(p.value) - 4, y1: y(p.value) + 4 }, { x0: x(p.date) - 4, x1: x(p.date) + 4, y0: y(p.trend) - 3, y1: y(p.trend) + 3 }]);
+    const occupied = series.flatMap((p) => [...(variant === 'dots' ? [{ x0: x(p.date) - 4, x1: x(p.date) + 4, y0: y(p.value) - 4, y1: y(p.value) + 4 }] : []), { x0: x(p.date) - 4, x1: x(p.date) + 4, y0: y(p.trend) - 3, y1: y(p.trend) + 3 }]);
     const goalColor = reached ? c.goalReached : c.goal;
     const goalLabel = `Goal ${fmtNum(goalV ?? 0, Number.isInteger(goalV) ? 0 : 1)} ${unit}`;
     const edgeBelow = goalV != null && !plot.goalInside && goalV < plot.ya.domain[0];

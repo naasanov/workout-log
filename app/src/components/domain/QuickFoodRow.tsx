@@ -25,12 +25,12 @@ export function PinnedFoodRow({ food, onAdd, added, divider = true, testID }: Pi
       testID={testID}
       style={{ minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderBottomWidth: divider ? 1 : 0, borderBottomColor: colors.border }}
     >
-      <Icon name="pin" size={18} color="primary" />
+      <Icon name="pin" size={20} color="primary" />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text variant="bodyStrong" numberOfLines={1}>
           {food.name}
         </Text>
-        <Text variant="caption" color="textMuted" numberOfLines={1}>
+        <Text variant="caption" color="textMuted" numberOfLines={2}>
           {food.serving} · {food.kcal} kcal · {food.meal}
         </Text>
       </View>
@@ -111,7 +111,7 @@ export function ReorderPinRow({ food, onUnpin, divider = true, dragging, testID 
         <Text variant="bodyStrong" numberOfLines={1}>
           {food.name}
         </Text>
-        <Text variant="caption" color="textMuted" numberOfLines={1}>
+        <Text variant="caption" color="textMuted" numberOfLines={2}>
           {food.serving} · {food.kcal} kcal · {food.meal}
         </Text>
       </View>
@@ -134,7 +134,7 @@ export function QuickFoodRowSkeleton({ kind = 'pinned', divider = true, testID }
         boxed ? { paddingHorizontal: 12, borderRadius: radii.md, backgroundColor: colors.surfaceMuted } : { borderBottomWidth: divider ? 1 : 0, borderBottomColor: colors.border },
       ]}
     >
-      {kind === 'reorder' ? <SkeletonLine width={14} height={22} /> : kind === 'pinned' ? <SkeletonCircle size={18} /> : null}
+      {kind === 'reorder' ? <SkeletonLine width={14} height={22} /> : kind === 'pinned' ? <SkeletonCircle size={20} /> : null}
       <View style={{ flex: 1, gap: 8 }}>
         <SkeletonLine width="60%" />
         <SkeletonLine width="40%" height={11} />

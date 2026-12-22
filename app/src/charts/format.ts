@@ -25,10 +25,11 @@ export function fmtMonthYear(ms: number): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
-/** "Mar", or "Jan '27" so a new year is visible on the axis. */
-export function fmtMonthShort(ms: number): string {
+/** Month axis label: "Mar", or "Mar '27" for the first label on an axis and for every January. */
+export function fmtMonthShort(ms: number, first = false): string {
   const d = new Date(ms);
-  return d.getUTCMonth() === 0 ? `Jan '${String(d.getUTCFullYear()).slice(2)}` : MONTHS[d.getUTCMonth()];
+  const m = d.getUTCMonth();
+  return m === 0 || first ? `${MONTHS[m]} '${String(d.getUTCFullYear()).slice(2)}` : MONTHS[m];
 }
 
 export function fmtNum(v: number, digits = 0): string {
@@ -76,7 +77,12 @@ export function timeTicks(t0: number, t1: number, x: (ms: number) => number, wid
   if (spanDays <= 120) {
     const n = Math.max(2, Math.floor(width / 70));
     const raw = scaleUtc().domain([new Date(t0), new Date(t1)]).ticks(n);
-    return thin(raw.map((d) => ({ x: x(d.getTime()), label: fmtDay(d.getTime()) })).filter((t) => t.x >= 0 && t.x <= width), 16);
+    const mid = raw.filter((d) => Math.abs(d.getTime() - t0) > DAY_MS / 2).map((d) => ({ x: x(d.getTime()), label: fmtDay(d.getTime()) }));
+    // The first and last data dates are always labeled, so the axis agrees with captions and details.
+    const first = { x: x(t0), label: fmtDay(t0) };
+    const last = { x: x(t1), label: fmtDay(t1) };
+    const kept = thin([first, ...mid.filter((t) => t.x >= 0 && t.x <= width)], 16).filter((t) => textWidth(last.label) / 2 + textWidth(t.label) / 2 + 16 <= last.x - t.x);
+    return t1 > t0 ? [...kept, last] : kept;
   }
   // Month ticks every k months (1, 2, 3, 4, 6 or 12), the smallest k that leaves room for a label.
   const pxPerMonth = (x(t1) - x(t0)) / (spanDays / 30.44);
@@ -89,8 +95,7 @@ export function timeTicks(t0: number, t1: number, x: (ms: number) => number, wid
     const ms = Date.UTC(y, m, 1);
     if (ms > t1) break;
     if (ms >= t0 && m % k === 0) {
-      const label = k === 12 ? String(y) : m === 0 ? `Jan '${String(y).slice(2)}` : MONTHS[m];
-      out.push({ x: x(ms), label });
+      out.push({ x: x(ms), label: fmtMonthShort(ms, out.length === 0) });
     }
     m++;
     if (m > 11) {

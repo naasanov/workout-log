@@ -26,10 +26,27 @@ const STATES: StateDef[] = [
   { id: 'empty', label: 'Empty tray', kind: 'drawer', config: { pins: [], suggestion: null, recent: [], tray: [] }, note: 'A new user: no pins, no recents, empty tray.' },
 ];
 
+function StateChip({ def, on, onPress, testID }: { def: StateDef; on: boolean; onPress: () => void; testID: string }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      onPress={onPress}
+      style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 999, borderWidth: 1, borderColor: on ? colors.primary : colors.borderStrong, backgroundColor: on ? colors.primaryContainer : colors.surface }}
+    >
+      <Text variant="label" numberOfLines={1} style={{ color: on ? colors.onPrimaryContainer : colors.text }}>
+        {def.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function Panel({ title, children, testID, basis }: { title: string; children: React.ReactNode; testID?: string; basis?: number }) {
   const { colors, radii } = useTheme();
   return (
-    <View testID={testID} style={{ flex: 1, minWidth: 0, gap: 8, ...(basis ? { flexBasis: basis } : null) }}>
+    <View testID={testID} style={{ minWidth: 0, gap: 8, ...(basis ? { flexGrow: 1, flexShrink: 1, flexBasis: basis } : { flexGrow: 0, flexShrink: 0 }) }}>
       <Text variant="label" color="textMuted">
         {title}
       </Text>
@@ -47,7 +64,8 @@ export default function QuickFoodsMockup() {
   const [run, setRun] = useState(0);
   const state = STATES.find((s) => s.id === stateId)!;
   const config: BodyConfig = { ...base, ...state.config };
-  const drawerBody = Math.max(380, Math.round(win.height * 0.85) - 56 - 16 - 8 - 1);
+  // The desktop dialog sits in a root with 24px padding, so its 85% max height is of the inner box.
+  const drawerBody = Math.max(380, Math.round((win.height - (desktop ? 48 : 0)) * 0.85) - 56 - 16 - 8 - 1);
 
   const pick = (id: string) => {
     setStateId(id);
@@ -66,23 +84,9 @@ export default function QuickFoodsMockup() {
         </Text>
       </View>
       <View testID="qf-switcher" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {STATES.map((s) => {
-          const on = s.id === stateId;
-          return (
-            <Pressable
-              key={s.id}
-              testID={`qf-state-${s.id}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              onPress={() => pick(s.id)}
-              style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 999, borderWidth: 1, borderColor: on ? colors.primary : colors.borderStrong, backgroundColor: on ? colors.primaryContainer : colors.surface }}
-            >
-              <Text variant="label" style={{ color: on ? colors.onPrimaryContainer : colors.text }}>
-                {s.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {STATES.map((s) => (
+          <StateChip key={s.id} def={s} on={s.id === stateId} onPress={() => pick(s.id)} testID={`qf-state-${s.id}`} />
+        ))}
       </View>
       <Text variant="body" color="textMuted" testID="qf-note">
         {state.note}
@@ -118,7 +122,23 @@ export default function QuickFoodsMockup() {
         </Card>
       )}
 
-      <Drawer open={open && state.kind === 'drawer'} onClose={() => setOpen(false)} title="Add food">
+      <Drawer
+        open={open && state.kind === 'drawer'}
+        onClose={() => setOpen(false)}
+        title="Add food"
+        chrome={
+          <View testID="qf-float-switcher" accessibilityLabel="Mockup states" style={{ marginHorizontal: 8, marginTop: 8, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.borderStrong, backgroundColor: colors.surfaceMuted }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 6, alignItems: 'center' }}>
+              <Text variant="overline" color="textSubtle">
+                Mockup
+              </Text>
+              {STATES.map((s) => (
+                <StateChip key={s.id} def={s} on={s.id === stateId} onPress={() => pick(s.id)} testID={`qf-float-state-${s.id}`} />
+              ))}
+            </ScrollView>
+          </View>
+        }
+      >
         <AddFoodBody key={`${stateId}-${run}`} config={config} height={drawerBody} />
       </Drawer>
     </ScrollView>

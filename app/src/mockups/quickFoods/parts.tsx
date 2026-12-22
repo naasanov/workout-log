@@ -16,7 +16,7 @@ export function Segmented<T extends string>({ options, value, onChange, testID }
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => onChange(o.value)}
-            style={{ flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md - 3, backgroundColor: on ? colors.surface : 'transparent' }}
+            style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md - 3, backgroundColor: on ? colors.surface : 'transparent' }}
           >
             <Text variant="label" color={on ? 'text' : 'textMuted'} numberOfLines={1}>
               {o.label}

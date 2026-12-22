@@ -52,8 +52,8 @@ function ChartCard({ id, title, question, children }: { id: string; title: strin
 }
 
 /** A labeled row of variants: side by side on desktop, stacked on a phone. */
-function Density({ card, density, children }: { card: string; density: Density | 'states'; children: ReactNode }) {
-  const label = density === 'states' ? 'Loading and empty' : DENSITIES.find((d) => d.key === density)?.label;
+function Density({ card, density, children }: { card: string; density: Density | 'states' | 'examples'; children: ReactNode }) {
+  const label = density === 'states' ? 'Loading and empty' : density === 'examples' ? 'Goal reached and Home widget' : DENSITIES.find((d) => d.key === density)?.label;
   return (
     <View testID={`density-${card}-${density}`} style={{ gap: 10 }}>
       <Text variant="overline" color="textSubtle">
@@ -218,7 +218,7 @@ function WeightCard({ unit }: { unit: WeightUnit }) {
           </Variant>
         </Density>
       ))}
-      <Density card="weight" density="states">
+      <Density card="weight" density="examples">
         <Variant name="Goal reached" note="The goal line turns green, the latest point gets a check, and the card says so.">
           <WeightChart testID="weight-reached" entries={DATA.reached} unit={unit} goal={REACHED_GOAL_LB} />
         </Variant>
@@ -229,6 +229,8 @@ function WeightCard({ unit }: { unit: WeightUnit }) {
             <Sparkline testID="spark-years" values={DATA.weights.years.slice(-60).map((e) => e.lb)} goal={WEIGHT_GOALS.years} />
           </View>
         </Variant>
+      </Density>
+      <Density card="weight" density="states">
         <Variant name="Skeleton">
           <ChartSkeleton kind="line" testID="weight-skeleton" />
         </Variant>

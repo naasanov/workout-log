@@ -55,7 +55,7 @@ export function ProposalCards() {
         <Batch />
       </Demo>
       <Demo label="Batch, tree open by default row edit">
-        <ProposalCard testID="proposal-editing" summary="Log yesterday's push · 2 exercises" nodes={[{ id: 'w', label: 'Push, yesterday', children: [{ id: 'e1', label: 'Bench press, Barbell', detail: '3 sets' }, { id: 'e2', label: 'Cable fly', isNew: true, detail: '3 sets' }] }]} editingId="e2" onRenameNode={() => {}} />
+        <ProposalCard defaultOpen testID="proposal-editing" summary="Log yesterday's push · 2 exercises" nodes={[{ id: 'w', label: 'Push, yesterday', children: [{ id: 'e1', label: 'Bench press, Barbell', detail: '3 sets' }, { id: 'e2', label: 'Cable fly', isNew: true, detail: '3 sets' }] }]} editingId="e2" onRenameNode={() => {}} />
       </Demo>
       <Demo label="Confirming">
         <ProposalCard testID="proposal-confirming" summary="Log protein shake" detail="Snacks · Today · 160 kcal" confirming />

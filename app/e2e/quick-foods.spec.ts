@@ -15,12 +15,9 @@ async function open(page: Page, scheme: 'light' | 'dark') {
 }
 
 async function select(page: Page, id: string) {
-  // The open drawer covers the switcher, so close it first when needed.
-  if (await page.getByTestId('drawer').isVisible()) {
-    await page.getByTestId('drawer-close').click();
-    await expect(page.getByTestId('drawer')).toBeHidden();
-  }
-  await page.getByTestId(`qf-state-${id}`).click();
+  // While the drawer is open the page switcher is covered; the floating one above the sheet takes over.
+  const floating = await page.getByTestId('qf-float-switcher').isVisible();
+  await page.getByTestId(floating ? `qf-float-state-${id}` : `qf-state-${id}`).click();
   if (DRAWER_STATES.includes(id)) await expect(page.getByTestId('qf-body')).toBeVisible();
 }
 
@@ -69,6 +66,70 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('qf-widget-3-chips').locator('[role=button]')).toHaveCount(3);
     });
 
+    test('Search and My foods tabs are at least 44px tall', async ({ page }) => {
+      await expect(page.getByTestId('qf-tabs-add')).toBeVisible();
+      await page.waitForTimeout(500);
+      for (const t of ['qf-tabs-add', 'qf-tabs-myfoods']) expect((await page.getByTestId(t).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    });
+
+    test('every state is reachable while the drawer stays open', async ({ page }) => {
+      await expect(page.getByTestId('drawer')).toBeVisible();
+      const vp = page.viewportSize()!;
+      for (const [id, note] of [['before-b', 'Option B'], ['typing', 'Own foods first'], ['myfoods', 'reorder mode'], ['empty', 'A new user']]) {
+        await expect(page.getByTestId('qf-float-switcher')).toBeVisible();
+        await page.getByTestId(`qf-float-state-${id}`).click();
+        await expect(page.getByTestId('qf-note')).toContainText(note);
+        await expect(page.getByTestId('qf-body')).toBeVisible();
+      }
+      const sw = (await page.getByTestId('qf-float-switcher').boundingBox())!;
+      const sheet = (await page.getByTestId('drawer').boundingBox())!;
+      expect(sw.y).toBeGreaterThanOrEqual(0);
+      expect(sw.y + sw.height).toBeLessThanOrEqual(sheet.y + 1);
+      expect(sw.x + sw.width).toBeLessThanOrEqual(vp.width);
+    });
+
+    test('tray sits inside the dialog at its bottom', async ({ page }) => {
+      for (const size of [null, { width: 320, height: 640 }]) {
+        if (size) await page.setViewportSize(size);
+        for (const id of ['before-a', 'typing']) {
+          await select(page, id);
+          await page.waitForTimeout(400);
+          const d = (await page.getByTestId('drawer').boundingBox())!;
+          const t = (await page.getByTestId('qf-tray').boundingBox())!;
+          expect(t.y + t.height, id).toBeLessThanOrEqual(d.y + d.height + 0.5);
+          expect(d.y + d.height - (t.y + t.height), id).toBeLessThan(40);
+          expect(t.y, id).toBeGreaterThanOrEqual(d.y);
+        }
+      }
+    });
+
+    test('home widget frames size to their content and do not overlap', async ({ page }) => {
+      for (const w of [null, 390, 320]) {
+        if (w) {
+          await page.setViewportSize({ width: w, height: 800 });
+          await open(page, scheme);
+        }
+        await select(page, 'widget');
+        await expect(page.getByTestId('qf-widgets')).toBeVisible();
+        await expect(page.getByTestId('drawer')).toBeHidden();
+        const frames = ['qf-widget-three', 'qf-widget-one', 'qf-widget-none', 'qf-widget-loading'];
+        const boxes = [];
+        for (const f of frames) {
+          const panel = (await page.getByTestId(f).boundingBox())!;
+          boxes.push(panel);
+          const card = page.getByTestId(f).locator('[data-testid^="qf-widget-"]').first();
+          const c = (await card.boundingBox())!;
+          expect(c.y + c.height, f).toBeLessThanOrEqual(panel.y + panel.height);
+        }
+        const chips = page.getByTestId('qf-widget-3-chips').locator('[role=button]');
+        const last = (await chips.last().boundingBox())!;
+        const three = boxes[0];
+        expect(last.y + last.height).toBeLessThanOrEqual(three.y + three.height);
+        const vp = page.viewportSize()!;
+        if (vp.width < 900) for (let i = 0; i < boxes.length - 1; i++) expect(boxes[i].y + boxes[i].height).toBeLessThanOrEqual(boxes[i + 1].y + 1);
+      }
+    });
+
     test('tapping a result opens the food step and Add to tray fills the tray', async ({ page }) => {
       await select(page, 'typing');
       await page.getByTestId('qf-result-c2').click();
@@ -95,7 +156,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('drawer')).toBeHidden();
       await page.getByTestId('qf-day-add-lunch').click();
       await expect(page.getByTestId('drawer')).toBeVisible();
-      await page.getByTestId('drawer-dim').click({ position: { x: 8, y: 8 } });
+      const chrome = (await page.getByTestId('qf-float-switcher').boundingBox())!;
+      await page.getByTestId('drawer-dim').click({ position: { x: 4, y: chrome.y + chrome.height + 4 } });
       await expect(page.getByTestId('drawer')).toBeHidden();
     });
 
