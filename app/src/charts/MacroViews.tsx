@@ -195,7 +195,7 @@ export function MacroStacked({ days, height = 220, testID }: StackProps) {
   );
   const render = (w: number, active: number | null) => {
     const g = geo(w);
-    const idx = bandLabelIndices(buckets.length, g.step, textWidth('Mar 30'));
+    const idx = bandLabelIndices(buckets.length, g.step, Math.max(textWidth('Mar 30'), textWidth("Mar '25")));
     return (
       <>
         <YGrid ticks={ya.ticks} y={g.y} x0={left} x1={w - RIGHT} c={c} format={fmtCal} />

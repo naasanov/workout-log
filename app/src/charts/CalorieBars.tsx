@@ -47,7 +47,7 @@ export function CalorieBars({ days, goal, mode = 'over', height = 220, testID }:
     const base = g.y(0);
     const goalY = g.y(goal);
     const occupied = buckets.flatMap((b, i) => (b.calories == null ? [] : [{ x0: g.cx(i) - g.bw / 2, x1: g.cx(i) + g.bw / 2, y0: g.y(b.calories), y1: base }]));
-    const idx = bandLabelIndices(buckets.length, g.step, textWidth(buckets[0].kind === 'month' ? 'Mar' : 'Mar 30'));
+    const idx = bandLabelIndices(buckets.length, g.step, textWidth(buckets[0].kind === 'month' ? "Mar '25" : 'Mar 30'));
     return (
       <>
         <YGrid ticks={ya.ticks} y={g.y} x0={left} x1={w - RIGHT} c={c} format={fmtCal} />
@@ -72,7 +72,7 @@ export function CalorieBars({ days, goal, mode = 'over', height = 220, testID }:
           : null}
         <GoalLine y={goalY} x0={left} x1={w - RIGHT} top={TOP} bottom={base} label={`Goal ${fmtCal(goal)}`} color={c.goal} c={c} occupied={occupied} />
         {idx.map((i, n) => {
-          const t = textWidth(buckets[i].kind === 'month' ? 'Mar' : 'Mar 30');
+          const t = textWidth(buckets[i].kind === 'month' ? "Mar '25" : 'Mar 30');
           const x = clamp(g.cx(i), t / 2, w - t / 2);
           const b = buckets[i];
           const text = b.kind === 'month' ? fmtMonthShort(b.start, newYear(n === 0 ? undefined : buckets[idx[n - 1]].start, b.start)) : fmtDay(b.start);

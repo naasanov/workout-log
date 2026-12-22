@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, View, useWindowDimensions } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { AssistantButton, Icon, TABS, TabBar, Text, type TabKey } from '@/components';
 import { PhoneFrame } from '../ui';
 import { PillStrip as StackPills, TrayPill, WorkoutPill } from '@/components/domain/Pills';
@@ -34,10 +34,12 @@ function FakeContent() {
   );
 }
 
-/** A tab bar with a 64px notch in the middle where the assistant button rises; the last tab's label shortens to fit under 360px. */
+/** A tab bar with a 64px notch in the middle where the assistant button rises; the last tab's label shortens when the bar is under 360px wide. */
 function DockedTabBar({ active, testID }: { active: TabKey; testID: string }) {
   const { colors } = useTheme();
-  const narrow = useWindowDimensions().width < 360;
+  // The bar is measured, not the window: the showcase draws it inside a narrow phone frame on desktop.
+  const [barWidth, setBarWidth] = useState(390);
+  const narrow = barWidth < 360;
   const tab = (t: (typeof TABS)[number]) => {
     const selected = t.key === active;
     return (
@@ -52,7 +54,7 @@ function DockedTabBar({ active, testID }: { active: TabKey; testID: string }) {
     );
   };
   return (
-    <View testID={testID} accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }}>
+    <View testID={testID} accessibilityRole="tablist" onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }}>
       {TABS.slice(0, 2).map(tab)}
       <View style={{ width: 64 }} />
       {TABS.slice(2).map(tab)}
