@@ -683,11 +683,5 @@ test('apiV1 routes', async (t) => {
 
   // ── Nutrition entry (autonomous agent) ──────────────────────────────────
 
-  await t.test('POST /nutrition/entry -- skipped, needs a live OpenAI key', (t2) => {
-    // This endpoint drives streamNutritionChat (services/nutrition/agent.ts ->
-    // services/agent/streamChat) end to end with autoConfirm: true and no
-    // mocking seam for the model. Exercising it here would require a real
-    // OpenAI API key and network access, which this suite does not have.
-    t2.skip('POST /nutrition/entry requires a live OpenAI key to exercise the agent; not run in this suite.');
-  });
+  // POST /nutrition/entry runs against the scripted fake model in tests/apiShortcutFood.test.js.
 });

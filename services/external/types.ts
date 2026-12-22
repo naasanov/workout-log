@@ -38,6 +38,34 @@ export interface OpenAiCostsService {
   getActualCostReport(from: string, to: string): Promise<ActualCostReport | null>;
 }
 
+/** One recurring charge on an account app: a dyno formation entry or an add-on plan. */
+export interface HerokuPlanLine {
+  kind: 'dyno' | 'addon';
+  /** App, then dyno type and size (app: web (standard-1x)) or add-on plan name (app: jawsdb:kitefin). */
+  name: string;
+  quantity: number;
+  /** Monthly price in USD for the whole line (unit price times quantity). */
+  monthlyUsd: number;
+}
+
+export interface HerokuInvoice {
+  /** First and last day the invoice covers, YYYY-MM-DD. */
+  periodStart: string;
+  periodEnd: string;
+  totalUsd: number;
+}
+
+export interface HerokuBillingSnapshot {
+  plans: HerokuPlanLine[];
+  invoices: HerokuInvoice[];
+}
+
+/** Heroku Platform API billing data for every app on the account. Null means the feature is off or the call failed. */
+export interface HerokuBillingService {
+  isConfigured(): boolean;
+  getSnapshot(): Promise<HerokuBillingSnapshot | null>;
+}
+
 export interface GithubIssueInput {
   repo: string;
   title: string;
@@ -98,6 +126,7 @@ export interface Externals {
   fatsecret: FatSecretService;
   unc: UncDiningService;
   openaiCosts: OpenAiCostsService;
+  herokuBilling: HerokuBillingService;
   github: GithubService;
   google: GoogleAuthService;
   email: EmailService;

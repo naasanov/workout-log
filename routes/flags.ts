@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticateToken } from './auth';
 import { getUserEmail } from '../services/nutrition/usage';
-import { getUserFlags, setUserFlag, UserFlags } from '../services/flags';
+import { getUserFlags, setUserFlag, FLAG_KEYS, UserFlags } from '../services/flags';
 import { User } from '../types';
 
 const router = Router();
@@ -10,7 +10,7 @@ router.use(authenticateToken);
 // Allowlist of flag keys that may be set via PATCH — never trust the request
 // body's `flag` string directly, since it maps to a column name inside
 // setUserFlag.
-const KNOWN_FLAGS: (keyof UserFlags)[] = ['unc_dining'];
+const KNOWN_FLAGS: (keyof UserFlags)[] = FLAG_KEYS;
 
 // GET / — the caller's own feature flags.
 router.get('/', async (req, res): Promise<any> => {

@@ -3,7 +3,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import type { EmailMessage, Externals, GithubIssueInput, GithubCommentInput, GoogleIdentity } from '../types';
+import type { EmailMessage, Externals, GithubIssueInput, GithubCommentInput, GoogleIdentity, HerokuBillingSnapshot } from '../types';
 import type { UncMenuDay } from '../../nutrition/unc/scrape';
 import { fakeLanguageModel } from './llm';
 import {
@@ -24,6 +24,25 @@ export const fakeGithubComments: GithubCommentInput[] = [];
 export function resetFakeGithub(): void {
   fakeGithubIssues.length = 0;
   fakeGithubComments.length = 0;
+}
+
+export const DEFAULT_FAKE_HEROKU_SNAPSHOT: HerokuBillingSnapshot = {
+  plans: [
+    { kind: 'dyno', name: 'web (standard-1x)', quantity: 1, monthlyUsd: 25 },
+    { kind: 'addon', name: 'jawsdb:kitefin', quantity: 1, monthlyUsd: 10 },
+  ],
+  invoices: [],
+};
+
+let fakeHerokuSnapshot: HerokuBillingSnapshot | null = DEFAULT_FAKE_HEROKU_SNAPSHOT;
+
+/** Scripts what the fake Heroku billing service returns; null makes it report unavailable. */
+export function setFakeHerokuSnapshot(snapshot: Partial<HerokuBillingSnapshot> | null): void {
+  fakeHerokuSnapshot = snapshot ? { ...DEFAULT_FAKE_HEROKU_SNAPSHOT, ...snapshot } : null;
+}
+
+export function resetFakeHeroku(): void {
+  fakeHerokuSnapshot = DEFAULT_FAKE_HEROKU_SNAPSHOT;
 }
 
 /** Messages "sent" through the fake email service, in order. */
@@ -128,6 +147,10 @@ export const fakeExternals: Externals = {
       totalUsd: 1.23,
       daily: [{ date: to >= from ? from : to, costUsd: 1.23 }],
     }),
+  },
+  herokuBilling: {
+    isConfigured: () => fakeHerokuSnapshot !== null,
+    getSnapshot: async () => fakeHerokuSnapshot,
   },
   github: {
     isConfigured: () => true,

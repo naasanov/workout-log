@@ -22,6 +22,7 @@ import feedbackAttachments from './routes/feedbackAttachments';
 import apiV1 from './routes/apiV1';
 import flags from './routes/flags';
 import usage from './routes/usage';
+import admin from './routes/admin';
 import { installRunLifecycle } from './services/agent/runs';
 
 dotenv.config();
@@ -70,6 +71,7 @@ app.use('/api/ui-feedback', uiFeedback);
 app.use('/api/v1', apiV1);
 app.use('/api/flags', flags);
 app.use('/api/usage', usage);
+app.use('/api/admin', admin);
 
 app.get('/api', (req, res) => {
     res.send("running");

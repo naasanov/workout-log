@@ -4,6 +4,7 @@ import { searchUsdaOrOff, fetchUsdaPortions, lookupBarcodeFromOff } from '../nut
 import { isFatSecretConfiguredLive, callApiLive } from '../nutrition/fatsecret';
 import { fetchMenuDayLive, fetchRecipeLive } from '../nutrition/unc/scrape';
 import { getActualCostReport } from '../nutrition/openaiCosts';
+import { herokuBilling } from '../admin/herokuBilling';
 import type { Externals, GithubIssueInput, GithubIssueResult, GithubCommentInput, GithubCommentResult, GoogleAuthService, EmailService } from './types';
 
 async function createGithubIssue(input: GithubIssueInput): Promise<GithubIssueResult> {
@@ -189,6 +190,7 @@ export const realExternals: Externals = {
     fetchRecipe: fetchRecipeLive,
   },
   openaiCosts: { getActualCostReport },
+  herokuBilling,
   github: {
     isConfigured: () => !!process.env.GITHUB_TOKEN,
     createIssue: createGithubIssue,

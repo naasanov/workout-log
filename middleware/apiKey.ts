@@ -18,7 +18,7 @@ export async function authenticateApiKey(req: Request, res: Response, next: Next
     let row: RowDataPacket;
     try {
         [[row]] = await pool.query<RowDataPacket[]>(`
-            SELECT id, BIN_TO_UUID(user_uuid) as uuid
+            SELECT id, scope, BIN_TO_UUID(user_uuid) as uuid
             FROM api_keys
             WHERE key_hash = ?
         `, [keyHash]);
@@ -34,5 +34,6 @@ export async function authenticateApiKey(req: Request, res: Response, next: Next
     pool.query(`UPDATE api_keys SET last_used_at = NOW() WHERE id = ?`, [row.id]).catch(() => {});
 
     res.locals.user = { uuid: row.uuid };
+    res.locals.apiKeyScope = row.scope ?? null;
     next();
 }

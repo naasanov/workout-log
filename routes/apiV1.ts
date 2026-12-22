@@ -6,17 +6,20 @@ import pool from '../database';
 import { resolveEntryDate } from '../services/time/userToday';
 import handleSqlError from '../utils/handleSqlError';
 import { validateId, validateLabel, isValidISO } from '../utils/validation';
-import { parseBody, parseParams, parseQuery } from '../utils/validate';
+import { parseBody, parseParams, parseQuery, parseWith } from '../utils/validate';
 import { z } from 'zod';
 import { fromStoredLb, toStoredLb, type WeightUnit } from '../shared/pure/units';
 import { WORKOUT_LABEL_MAX } from '../shared/pure/limits';
 import { resolveApiUnit, weightUnitSchema } from '../services/units';
 import { authenticateApiKey, hashApiKey } from '../middleware/apiKey';
+import { enforceKeyScope, KEY_TEMPLATES } from '../middleware/apiKeyScope';
+import { acceptRequestId, requireRequestId } from '../middleware/requestId';
+import { issueTemplateKey } from '../services/apiKeys/templates';
+import { logWeighIn, listWeighIns, ImplausibleWeighInError } from '../services/bodyWeight/apiLog';
+import * as rangeReads from '../services/nutrition/rangeReads';
+import { startShortcutFood } from '../services/apiV1/shortcutFood';
 import { authenticateToken } from './auth';
 import SqlError from '../utils/sqlErrors';
-import { streamNutritionChat } from '../services/nutrition/agent';
-import * as nutritionStore from '../services/nutrition/store';
-import type { EntryInput } from '../shared/nutrition';
 import * as workoutsStore from '../services/workouts';
 import * as habitsStore from '../services/habits/store';
 const { NO_REFERENCE_ERROR, WRONG_VALUE_ERROR } = SqlError;
@@ -56,7 +59,7 @@ router.get('/keys', authenticateToken, async (req, res): Promise<any> => {
     let data: RowDataPacket[];
     try {
         [data] = await pool.query<RowDataPacket[]>(`
-            SELECT id, label, created_at, last_used_at
+            SELECT id, label, scope, created_at, last_used_at
             FROM api_keys
             WHERE user_uuid = UUID_TO_BIN(?)
             ORDER BY created_at DESC
@@ -66,6 +69,27 @@ router.get('/keys', authenticateToken, async (req, res): Promise<any> => {
     }
 
     res.status(200).json({ data, message: "Successfully retrieved API keys" });
+});
+
+// Creates (or re-issues the secret of) the key for a Shortcut template. Only the hash is stored, so a
+// key that already exists keeps its id and label and gets a new secret; the old secret stops working.
+router.post('/keys/template', authenticateToken, async (req, res): Promise<any> => {
+    const { uuid } = res.locals.user;
+    const { template } = parseBody(z.object({ template: z.enum(KEY_TEMPLATES) }), req);
+
+    let key: Awaited<ReturnType<typeof issueTemplateKey>>;
+    try {
+        key = await issueTemplateKey(uuid, template);
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+
+    res.status(key.existed ? 200 : 201).json({
+        data: key,
+        message: key.existed
+            ? "You already had this shortcut key, so it was re-issued with a new secret (the old one no longer works). Store it securely: it will not be shown again."
+            : "API key created. Store the key securely: it will not be shown again.",
+    });
 });
 
 router.delete('/keys/:id', authenticateToken, async (req, res): Promise<any> => {
@@ -95,6 +119,8 @@ router.delete('/keys/:id', authenticateToken, async (req, res): Promise<any> => 
 // ---------------------------------------------------------------------------
 
 router.use(authenticateApiKey);
+router.use(enforceKeyScope);
+router.use(acceptRequestId);
 
 // ---------------------------------------------------------------------------
 // Workouts (sections)
@@ -612,109 +638,123 @@ router.post('/habits/:habitName/tally', async (req, res): Promise<any> => {
 });
 
 // ---------------------------------------------------------------------------
+// Body weight
+// ---------------------------------------------------------------------------
+
+const bareDateSchema = z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a YYYY-MM-DD date')
+    .refine(v => { const d = new Date(`${v}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; }, 'must be a real calendar date');
+
+const weighInBodySchema = z.object({
+    weight: z.number({ error: 'must be a number' }).positive('must be greater than 0'),
+    unit: weightUnitSchema.optional(),
+    date: bareDateSchema.optional(),
+    mode: z.enum(['replace', 'add']).default('replace'),
+}).strict();
+
+// Weigh-in in the body weight unit (or `unit`). A same-day weigh-in replaces the day's by default; an
+// implausible value (the app's "Did you mean that?" cases) is a 422 instead of a prompt.
+router.post('/body-weight', requireRequestId, async (req, res): Promise<any> => {
+    const { uuid } = res.locals.user;
+    const body = parseBody(weighInBodySchema, req);
+
+    try {
+        const unit = await resolveApiUnit(uuid, body.unit, 'bodyWeight');
+        const data = await logWeighIn(uuid, { weight: body.weight, unit, date: body.date, mode: body.mode });
+        return res.status(data.replaced > 0 ? 200 : 201).json({
+            data,
+            message: data.replaced > 0 ? 'Replaced the weigh-in for that day' : 'Successfully logged body weight',
+        });
+    } catch (error) {
+        if (error instanceof ImplausibleWeighInError) {
+            return res.status(422).json({ message: error.message, fieldErrors: error.fieldErrors });
+        }
+        throw error;
+    }
+});
+
+const weighInsQuerySchema = z.object({
+    from: bareDateSchema.optional(),
+    to: bareDateSchema.optional(),
+    unit: weightUnitSchema.optional(),
+});
+
+router.get('/body-weight', async (req, res): Promise<any> => {
+    const { uuid } = res.locals.user;
+    const query = parseQuery(weighInsQuerySchema, req);
+    const unit = await resolveApiUnit(uuid, query.unit, 'bodyWeight');
+    const data = await listWeighIns(uuid, unit, { from: query.from, to: query.to });
+    res.status(200).json({ data, unit, message: 'Successfully retrieved body weight entries' });
+});
+
+// ---------------------------------------------------------------------------
+// Nutrition reads
+// ---------------------------------------------------------------------------
+
+function daysBetween(from: string, to: string): number {
+    return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+}
+
+// A range schema: both ends required, from <= to, at most `maxDays` days.
+const rangeSchema = (maxDays: number) => z.object({ from: bareDateSchema, to: bareDateSchema })
+    .superRefine((v, ctx) => {
+        if (v.from > v.to) ctx.addIssue({ code: 'custom', path: ['to'], message: 'must not be before from' });
+        else if (daysBetween(v.from, v.to) > maxDays) ctx.addIssue({ code: 'custom', path: ['to'], message: `range is limited to ${maxDays} days` });
+    });
+
+const entriesQuerySchema = z.object({
+    date: bareDateSchema.optional(),
+    from: bareDateSchema.optional(),
+    to: bareDateSchema.optional(),
+}).superRefine((v, ctx) => {
+    if (v.date && (v.from || v.to)) ctx.addIssue({ code: 'custom', path: ['date'], message: 'use either date or from and to' });
+    else if (!v.date && !(v.from && v.to)) ctx.addIssue({ code: 'custom', path: ['date'], message: 'provide date, or both from and to' });
+});
+
+// Food entries (with ingredients) per day for one date or a range of at most 31 days.
+router.get('/nutrition/entries', async (req, res): Promise<any> => {
+    const { uuid } = res.locals.user;
+    const q = parseQuery(entriesQuerySchema, req);
+    const range = parseWith(rangeSchema(rangeReads.MAX_ENTRY_RANGE_DAYS), { from: q.date ?? q.from, to: q.date ?? q.to });
+    const data = await rangeReads.listDays(uuid, range.from, range.to);
+    res.status(200).json({ data, message: 'Successfully retrieved food entries' });
+});
+
+// Calories and macros per day (zeros for empty days) for a range of at most 366 days.
+router.get('/nutrition/totals', async (req, res): Promise<any> => {
+    const { uuid } = res.locals.user;
+    const range = parseQuery(rangeSchema(rangeReads.MAX_TOTALS_RANGE_DAYS), req);
+    const data = await rangeReads.dailyTotals(uuid, range.from, range.to);
+    res.status(200).json({ data, message: 'Successfully retrieved daily totals' });
+});
+
+// ---------------------------------------------------------------------------
 // Nutrition entry via AI agent (no-confirmation, automated)
 // ---------------------------------------------------------------------------
 
+const MAX_ENTRY_IMAGES = 6;
+const imageDataUrlSchema = z.string().regex(/^data:image\/[^;]+;base64,.+$/, 'must be a base64 image data URL');
+const foodEntryBodySchema = z.object({
+    prompt: z.string({ error: 'is required and must be a non-empty string' }).trim().min(1, 'is required and must be a non-empty string'),
+    images: z.array(imageDataUrlSchema).max(MAX_ENTRY_IMAGES, `at most ${MAX_ENTRY_IMAGES} photos`).optional(),
+    date: z.unknown().optional(),
+});
+
+// Answers "sent" as soon as the background run starts; the assistant logs the entry on its own and the
+// chat shows in Chat History marked as a shortcut chat. `image` (one data URL) is still accepted.
 router.post('/nutrition/entry', async (req, res): Promise<any> => {
     const { uuid } = res.locals.user;
-    const { prompt, image, date } = req.body as { prompt?: string; image?: string; date?: string };
-
-    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
-        return res.status(400).json({ message: 'prompt is required and must be a non-empty string' });
-    }
+    const { prompt, images = [], date } = parseWith(foodEntryBodySchema, req.body ?? {});
+    const legacy = (req.body as { image?: unknown }).image;
+    if (typeof legacy === 'string' && /^data:image\/[^;]+;base64,.+$/.test(legacy)) images.unshift(legacy);
 
     const selectedDate = await resolveEntryDate(uuid, date);
+    const { runId, conversationId } = await startShortcutFood({ userUuid: uuid, prompt, images, selectedDate });
 
-    // Build a single user message — include the image as a data URL part if provided
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const parts: any[] = [{ type: 'text', text: prompt.trim() }];
-    if (image && typeof image === 'string' && image.startsWith('data:')) {
-        // Extract mime type and base64 data from the data URL
-        const match = image.match(/^data:([^;]+);base64,(.+)$/);
-        if (match) {
-            parts.push({ type: 'image', image, mimeType: match[1] });
-        }
-    }
-
-    const messages = [{ role: 'user', parts }];
-
-    const TIMEOUT_MS = 30_000;
-    let timedOut = false;
-    const timeoutHandle = setTimeout(() => { timedOut = true; }, TIMEOUT_MS);
-
-    try {
-        const result = await streamNutritionChat({
-            userUuid: uuid,
-            selectedDate,
-            messages,
-            effort: 'low',
-            autoConfirm: true,
-        });
-
-        // Consume the stream and collect all tool results to find propose_entry output
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let proposedEntry: any = null;
-
-        for await (const part of result.fullStream) {
-            if (timedOut) break;
-            if (part.type === 'tool-result' && part.toolName === 'propose_entry') {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                proposedEntry = (part as any).output;
-                break;
-            }
-        }
-
-        clearTimeout(timeoutHandle);
-
-        if (timedOut) {
-            return res.status(500).json({ message: 'Agent timed out without proposing an entry' });
-        }
-
-        if (!proposedEntry) {
-            return res.status(500).json({ message: 'Agent did not produce a food entry' });
-        }
-
-        // Convert ProposeEntryArgs → EntryInput: add localDate; ingredient mapping below
-        const entryInput: EntryInput = {
-            localDate: selectedDate,
-            meal: proposedEntry.meal,
-            name: proposedEntry.name,
-            source: proposedEntry.source ?? 'text',
-            barcode: proposedEntry.barcode ?? null,
-            // Ingredients carry EITHER a weight basis (grams) OR a serving basis
-            // (serving_qty + serving_label) — never both, never neither (see
-            // checkIngredientBasis in shared/nutrition.ts). A UNC dining ingredient
-            // has no gram weight to report, so `grams: null` here is legitimate, not
-            // a bug — the serving fields are what make that row meaningful, and both
-            // bases must be carried through faithfully for the exactly-one-basis
-            // validation to pass.
-            ingredients: (proposedEntry.ingredients as any[]).map((ing: any) => ({
-                name: ing.name,
-                grams: ing.grams ?? null,
-                source: ing.source,
-                source_ref: ing.source_ref ?? null,
-                calories: ing.calories,
-                protein_g: ing.protein_g,
-                carbs_g: ing.carbs_g,
-                fat_g: ing.fat_g,
-                fiber_g: ing.fiber_g ?? null,
-                sugar_g: ing.sugar_g ?? null,
-                sodium_mg: ing.sodium_mg ?? null,
-                serving_qty: ing.serving_qty ?? null,
-                serving_label: ing.serving_label ?? null,
-            })),
-        };
-
-        const { id } = await nutritionStore.createEntry(uuid, entryInput);
-
-        return res.status(200).json({
-            data: { entryId: id },
-            message: 'Food entry added successfully',
-        });
-    } catch (error) {
-        clearTimeout(timeoutHandle);
-        return handleSqlError(error, res);
-    }
+    return res.status(202).json({
+        data: { status: 'sent', runId, conversationId },
+        message: 'Sent. The assistant is logging this in the background; the chat is in Chat History.',
+    });
 });
 
 export default router;

@@ -30,6 +30,8 @@ export interface Conversation {
   expires_at: string | null;
   created_at: string;
   updated_at: string;
+  /** 'shortcut' for a chat an API Shortcut started, else 'chat'. */
+  source: 'chat' | 'shortcut';
 }
 
 /** A stored chat message row as returned to the client. */
@@ -73,6 +75,7 @@ function toConversation(row: RowDataPacket): Conversation {
     expires_at: row.expires_at ? String(row.expires_at) : null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
+    source: row.source === 'shortcut' ? 'shortcut' : 'chat',
   };
 }
 
@@ -159,10 +162,23 @@ export async function createConversation(userUuid: string): Promise<number> {
   return result.insertId;
 }
 
+/**
+ * Creates an already-archived conversation for a Shortcut run, so it appears in Chat History without
+ * taking over the user's active chat.
+ */
+export async function createShortcutConversation(userUuid: string): Promise<number> {
+  const [result] = await pool.query<ResultSetHeader>(
+    `INSERT INTO conversations (user_uuid, source, archived_at, expires_at)
+     VALUES (UUID_TO_BIN(?), 'shortcut', NOW(), DATE_ADD(NOW(), INTERVAL ? DAY))`,
+    [userUuid, ARCHIVE_EXPIRY_DAYS],
+  );
+  return result.insertId;
+}
+
 /** List a user's conversations, most recently updated first. */
 export async function listConversations(userUuid: string): Promise<Conversation[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT id, title, archived_at, expires_at, created_at, updated_at
+    `SELECT id, title, archived_at, expires_at, created_at, updated_at, source
      FROM conversations
      WHERE user_uuid = UUID_TO_BIN(?)
      ORDER BY updated_at DESC`,
@@ -193,7 +209,7 @@ export async function getConversation(
   conversationId: number,
 ): Promise<{ conversation: Conversation; messages: StoredChatMessage[] } | null> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT id, title, archived_at, expires_at, created_at, updated_at
+    `SELECT id, title, archived_at, expires_at, created_at, updated_at, source
      FROM conversations WHERE id = ? AND user_uuid = UUID_TO_BIN(?)`,
     [conversationId, userUuid],
   );

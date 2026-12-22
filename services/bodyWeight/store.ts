@@ -122,3 +122,46 @@ export async function updateEntry(
   );
   return result.affectedRows > 0;
 }
+
+/** The most recent entry by date, or null with no history. */
+export async function latestEntry(userUuid: string): Promise<BodyWeightEntry | null> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT id, weight, date FROM body_weight
+     WHERE user_uuid = UUID_TO_BIN(?)
+     ORDER BY date DESC, id DESC LIMIT 1`,
+    [userUuid],
+  );
+  return (rows[0] as BodyWeightEntry | undefined) ?? null;
+}
+
+/**
+ * Deletes the user's entries with start <= date < end and inserts one entry at `date`, in one
+ * transaction. Returns the new id and how many entries it replaced.
+ */
+export async function replaceEntriesInRange(
+  userUuid: string,
+  start: Date,
+  end: Date,
+  weight: number,
+  date: Date,
+): Promise<{ id: number; replaced: number }> {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [del] = await conn.query<ResultSetHeader>(
+      `DELETE FROM body_weight WHERE user_uuid = UUID_TO_BIN(?) AND date >= ? AND date < ?`,
+      [userUuid, start, end],
+    );
+    const [ins] = await conn.query<ResultSetHeader>(
+      `INSERT INTO body_weight (user_uuid, weight, date) VALUES (UUID_TO_BIN(?), ?, ?)`,
+      [userUuid, weight, date],
+    );
+    await conn.commit();
+    return { id: ins.insertId, replaced: del.affectedRows };
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}

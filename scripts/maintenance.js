@@ -121,6 +121,19 @@ async function purgeSoftDeletedWorkouts(pool, now) {
   return out;
 }
 
+// Public API request IDs only need to outlive a client's retry window.
+const API_REQUEST_ID_RETENTION_DAYS = 7;
+
+/** Deletes public API request IDs older than the retention window, so a late repeat is treated as new. */
+async function purgeOldApiRequestIds(pool, now) {
+  const [result] = await pool.query(
+    'DELETE FROM api_request_ids WHERE created_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)',
+    [cutoffParam(now), API_REQUEST_ID_RETENTION_DAYS],
+  );
+  console.log(`[maintenance] api request ids: deleted ${result.affectedRows} rows older than ${API_REQUEST_ID_RETENTION_DAYS} days`);
+  return { apiRequestIds: result.affectedRows };
+}
+
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
@@ -130,6 +143,7 @@ const JOBS = [
   ['redactChatImages', redactChatImages],
   ['failStaleAssistantRuns', failStaleAssistantRuns],
   ['purgeSoftDeletedWorkouts', purgeSoftDeletedWorkouts],
+  ['purgeOldApiRequestIds', purgeOldApiRequestIds],
 ];
 
 /** Runs every job in order and returns one { name, ok, result | error } entry per job. */
@@ -167,4 +181,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, purgeOldApiRequestIds, runAll, JOBS };

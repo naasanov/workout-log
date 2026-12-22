@@ -6,6 +6,7 @@ import { validateId } from '../utils/validation';
 import handleSqlError from '../utils/handleSqlError';
 import { User } from '../types';
 import { streamChat, resolveAgentModel } from '../services/agent';
+import { featureForRun } from '../services/nutrition/usage';
 import {
   startRun, subscribe, cancelRun, getActiveRun, getRunSummary, getOwnedRunStatus, RunConflictError,
 } from '../services/agent/runs';
@@ -303,7 +304,7 @@ router.post('/conversations/:id/resolutions', async (req, res): Promise<any> => 
 // the agent what tab/date/resource the user is currently looking at.
 router.post('/', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
-  const { messages, context, effort, deniedProposalCount, today, localTime } = req.body as {
+  const { messages, context, effort, deniedProposalCount, today, localTime, screen } = req.body as {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     messages: any[];
     context?: ChatContext;
@@ -311,6 +312,8 @@ router.post('/', async (req, res): Promise<any> => {
     deniedProposalCount?: number;
     today?: unknown;
     localTime?: unknown;
+    /** The screen the chat was opened from; falls back to context.tab. */
+    screen?: unknown;
   };
 
   if (!Array.isArray(messages)) {
@@ -380,6 +383,7 @@ router.post('/', async (req, res): Promise<any> => {
         confirmedResults,
         abortSignal,
         timing,
+        usageFeature: featureForRun('chat', typeof screen === 'string' ? screen : context?.tab),
       }),
     });
 

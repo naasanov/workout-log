@@ -6,7 +6,7 @@ import type { ModelMessage, ToolSet, OnLanguageModelCallStartCallback, OnLanguag
 import { RowDataPacket } from 'mysql2';
 import pool from '../../database';
 import * as store from '../nutrition/store';
-import { recordUsage, usageDataFromFinishResult } from '../nutrition/usage';
+import { recordUsage, usageDataFromFinishResult, chatFeature } from '../nutrition/usage';
 import { getUserFlags } from '../flags';
 import { external } from '../external';
 import { buildSystemPrompt, ConfirmedResult } from './prompt';
@@ -85,6 +85,8 @@ export interface ChatOptions {
   abortSignal?: AbortSignal;
   /** Timing hooks forwarded to streamText. */
   timing?: ChatTimingHooks;
+  /** ai_usage.feature tag for this turn; see featureForRun in services/nutrition/usage.ts. */
+  usageFeature?: string;
 }
 
 /**
@@ -205,6 +207,7 @@ export async function streamChat({
   confirmedResults,
   abortSignal,
   timing,
+  usageFeature,
 }: ChatOptions) {
   // Fetch context in parallel — degrade gracefully if DB not available.
   // getUserFlags never throws on its own (see services/flags.ts), but the .catch
@@ -316,7 +319,7 @@ export async function streamChat({
     onFinish: ({ usage, steps, toolCalls }) => {
       // Best-effort usage recording -- never await, never throw. `usage` is
       // aggregated across every step of the turn.
-      recordUsage(userUuid, model, usageDataFromFinishResult({ usage, steps, toolCalls }));
+      recordUsage(userUuid, model, usageDataFromFinishResult({ usage, steps, toolCalls }), usageFeature ?? chatFeature(tab));
     },
     tools,
     abortSignal,

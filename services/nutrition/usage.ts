@@ -8,6 +8,7 @@ import type {
   UsagePeriodStats,
   DailyUsageStats,
   UserUsageBreakdown,
+  FeatureUsageBreakdown,
   BilledCostReport,
 } from '../../shared/nutritionUsage';
 
@@ -127,19 +128,36 @@ export function computeCost(model: string, data: UsageData): number {
   return inputCost + cachedCost + outputCost + webSearchCost;
 }
 
+export const CHAT_SCREENS = ['nutrition', 'workouts', 'body_weight', 'home'] as const;
+
+/** The ai_usage.feature tag for an assistant chat opened from `screen`; unknown or missing screens are chat:other. */
+export function chatFeature(screen?: string | null): string {
+  const normalized = (screen ?? '').toLowerCase().replace(/[\s-]+/g, '_');
+  const aliased = normalized === 'weight' || normalized === 'bodyweight' ? 'body_weight' : normalized;
+  return (CHAT_SCREENS as readonly string[]).includes(aliased) ? `chat:${aliased}` : 'chat:other';
+}
+
+/** The ai_usage.feature tag for an assistant run, from its kind (chat runs are split by screen). */
+export function featureForRun(kind: 'chat' | 'quick_add' | 'shortcut', screen?: string | null): string {
+  if (kind === 'quick_add') return 'quick_add';
+  if (kind === 'shortcut') return 'shortcut_food';
+  return chatFeature(screen);
+}
+
 /** Insert one ai_usage row. Never throws -- failures are logged and silenced. */
 export async function recordUsage(
   userUuid: string,
   model: string,
   data: UsageData,
+  feature: string | null = null,
 ): Promise<void> {
   try {
     const costUsd = computeCost(model, data);
     await pool.query(
       `INSERT INTO ai_usage
          (user_uuid, model, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens,
-          total_tokens, steps, tool_calls, web_search_calls, cost_usd)
-       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          total_tokens, steps, tool_calls, web_search_calls, cost_usd, feature)
+       VALUES (UUID_TO_BIN(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userUuid,
         model,
@@ -152,6 +170,7 @@ export async function recordUsage(
         data.toolCalls,
         data.webSearchCalls,
         costUsd,
+        feature,
       ],
     );
   } catch (err) {
@@ -190,6 +209,8 @@ export interface UsageAggregate {
   totals: UsagePeriodStats;
   daily: DailyUsageStats[];
   byUser: UserUsageBreakdown[];
+  /** Estimated usage by ai_usage.feature over the same rows as `totals`; untagged rows are feature null. */
+  byFeature: FeatureUsageBreakdown[];
 }
 
 const USAGE_STATS_SELECT = `
@@ -272,8 +293,18 @@ export async function getUsageReport(
     narrowByUser ? [fromValue, toValue, userUuid] : [fromValue, toValue],
   );
 
+  const [byFeatureRows] = await pool.query<RowDataPacket[]>(
+    `SELECT ai_usage.feature AS feature,${USAGE_STATS_SELECT}
+     FROM ai_usage
+     WHERE ai_usage.created_at >= ? AND ai_usage.created_at ${toOperator} ? ${userFilter}
+     GROUP BY ai_usage.feature
+     ORDER BY costUsd DESC`,
+    rangeParams,
+  );
+
   return {
     totals: toStats(totalsRows[0]),
+    byFeature: byFeatureRows.map((row) => ({ feature: (row.feature as string | null) ?? null, ...toStats(row) })),
     daily: dailyRows.map((row) => ({ day: String(row.day), ...toStats(row) })),
     byUser: byUserRows.map((row) => ({
       userUuid: String(row.userUuid),

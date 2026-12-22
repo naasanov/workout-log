@@ -4,7 +4,7 @@
 `deleteExpiredArchivedChats` (archived chats past `expires_at`, 30 days after archiving, with their messages
 and proposal resolutions), `purgeExpiredTokens` (legacy refresh tokens past `expires_at`), `purgeExpiredSessions` (login sessions past
 their sliding `expires_at`), `purgeExpiredPendingGoogleSignups` (Google sign-ups past their 15 minute
-window), and `redactChatImages`
+window), `purgeOldApiRequestIds` (public API request IDs older than 7 days), and `redactChatImages`
 (images older than 6 hours, tool payloads older than 7 days, then `OPTIMIZE TABLE`). A failing job is logged
 and the rest still run; the exit code is non-zero if any failed.
 

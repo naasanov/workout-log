@@ -32,9 +32,12 @@ export async function getUserFlags(userUuid: string): Promise<UserFlags> {
 
 // Maps a UserFlags key to its backing column. Single-entry today, but keeps the
 // PATCH-by-email path (setUserFlag) generic as more flags are added.
-const FLAG_COLUMNS: Record<keyof UserFlags, string> = {
+export const FLAG_COLUMNS: Record<keyof UserFlags, string> = {
   unc_dining: 'unc_dining_enabled',
 };
+
+/** Every flag key, the allowlist for admin toggles. */
+export const FLAG_KEYS = Object.keys(FLAG_COLUMNS) as (keyof UserFlags)[];
 
 /**
  * Set one flag for the user with this email (the admin route looks accounts up by
@@ -52,5 +55,19 @@ export async function setUserFlag(
     `UPDATE users SET ${column} = ? WHERE email = ?`,
     [enabled, email],
   );
+  return result.affectedRows > 0;
+}
+
+/** Sets one flag for the user with this uuid. Returns false when no such user exists. */
+export async function setUserFlagByUuid(
+  userUuid: string,
+  flag: keyof UserFlags,
+  enabled: boolean,
+): Promise<boolean> {
+  const [result] = await pool.query<ResultSetHeader>(
+    `UPDATE users SET ${FLAG_COLUMNS[flag]} = ? WHERE user_uuid = UUID_TO_BIN(?)`,
+    [enabled, userUuid],
+  );
+  // affectedRows counts matched rows here, so a no-op toggle still reports the user as found.
   return result.affectedRows > 0;
 }

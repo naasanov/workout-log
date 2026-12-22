@@ -30,6 +30,11 @@ export interface UserUsageBreakdown extends UsagePeriodStats {
   email: string | null;
 }
 
+export interface FeatureUsageBreakdown extends UsagePeriodStats {
+  /** ai_usage.feature tag (chat:nutrition, quick_add, ...); null for rows recorded before tagging. */
+  feature: string | null;
+}
+
 export interface ActualCostDaily {
   /** YYYY-MM-DD, UTC day (matches ai_usage's daily grouping). */
   date: string;
@@ -98,6 +103,8 @@ export interface UsageReport {
    *  so the dashboard's user filter has every user in range to choose from. A non-owner
    *  sees only their own row. */
   byUser: UserUsageBreakdown[];
+  /** Totals split by feature tag, over the same rows as `totals`. */
+  byFeature: FeatureUsageBreakdown[];
   /** Null when the server has no OPENAI_ADMIN_KEY configured, or for a non-owner. */
   actualCost: ActualCostReport | null;
   /** Billed cost apportioned per user/day; see BilledCostReport. */
