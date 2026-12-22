@@ -99,6 +99,19 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('drawer')).toBeHidden();
     });
 
+    test('drawer is a bottom sheet on phone and a centered dialog on desktop', async ({ page }, info) => {
+      await expect(page.getByTestId('drawer')).toBeVisible();
+      await page.waitForTimeout(400);
+      const box = (await page.getByTestId('drawer').boundingBox())!;
+      const vp = page.viewportSize()!;
+      if (info.project.name === 'desktop') {
+        expect(Math.abs(box.y + box.height / 2 - vp.height / 2)).toBeLessThan(4);
+        expect(vp.height - (box.y + box.height)).toBeGreaterThan(20);
+      } else {
+        expect(Math.abs(box.y + box.height - vp.height)).toBeLessThan(2);
+      }
+    });
+
     test('long names stay inside their rows and the Log button stays visible', async ({ page }, info) => {
       await page.setViewportSize({ width: 320, height: 640 });
       await select(page, 'before-a');
