@@ -191,6 +191,14 @@ test('nutrition routes + store', async (t) => {
     assert.equal(resBody.data.sodium_mg, null);
   });
 
+  await t.test('POST /entries ignores a client-sent raw_llm_json and stores NULL', async () => {
+    const user = await createUser();
+    const { status, body } = await post(baseUrl, user, '/entries', entryBody({ raw_llm_json: { x: 1 } }));
+    assert.equal(status, 201);
+    const [[entry]] = await pool.query('SELECT raw_llm_json FROM food_entries WHERE id = ?', [body.data.id]);
+    assert.equal(entry.raw_llm_json, null);
+  });
+
   await t.test('POST /entries rejects an invalid body (bad meal enum)', async () => {
     const user = await createUser();
     const { status, body } = await post(baseUrl, user, '/entries', entryBody({ meal: 'brunch' }));
