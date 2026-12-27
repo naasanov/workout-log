@@ -17,14 +17,20 @@ const fs = require('fs');
 const { spawnSync } = require('child_process');
 const mysql = require('mysql2/promise');
 const db = require('../scripts/testDb');
+const { getAdminConfig } = require('../scripts/dbConfig');
 const { splitStatements } = require('../scripts/migrate');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const REAL_MIGRATIONS_DIR = path.join(REPO_ROOT, 'migrations');
 
-// Dedicated scratch schema for this file only -- never the shared
-// workout_log_test(_migrate) schema other test files migrate and query.
-const SCRATCH_DB = 'workout_log_test_migrate_scratch';
+// Dedicated scratch schema for this file only, derived from DB_NAME so each
+// checkout or concurrent run gets its own. Trimmed to fit MySQL's 64-char limit.
+const SCRATCH_SUFFIX = '_migrate_scratch';
+db.applyTestEnv();
+const SCRATCH_DB = process.env.DB_NAME.slice(0, 64 - SCRATCH_SUFFIX.length) + SCRATCH_SUFFIX;
+if (!/_test(_|$)/.test(SCRATCH_DB)) {
+  throw new Error(`refusing scratch schema ${SCRATCH_DB}: DB_NAME must contain _test`);
+}
 
 test('splitStatements', async (t) => {
   await t.test('splits plain statements on semicolons', () => {
@@ -95,12 +101,7 @@ test('migrate.js apply/exit-code behavior', async (t) => {
 
   async function adminConnect() {
     db.applyTestEnv();
-    return mysql.createConnection({
-      host: process.env.DB_HOST,
-      port: parseInt(process.env.DB_PORT, 10),
-      user: process.env.DB_USERNAME,
-      password: process.env.DB_PASSWORD,
-    });
+    return mysql.createConnection(getAdminConfig());
   }
 
   async function resetScratchSchema() {
@@ -115,13 +116,7 @@ test('migrate.js apply/exit-code behavior', async (t) => {
 
   async function withScratchConn(fn) {
     db.applyTestEnv();
-    const conn = await mysql.createConnection({
-      host: process.env.DB_HOST,
-      port: parseInt(process.env.DB_PORT, 10),
-      user: process.env.DB_USERNAME,
-      password: process.env.DB_PASSWORD,
-      database: SCRATCH_DB,
-    });
+    const conn = await mysql.createConnection({ ...getAdminConfig(), database: SCRATCH_DB });
     try {
       return await fn(conn);
     } finally {
@@ -129,10 +124,11 @@ test('migrate.js apply/exit-code behavior', async (t) => {
     }
   }
 
-  function runMigrate(migrationsDir) {
+  function runMigrate(migrationsDir, extraEnv = {}) {
     db.applyTestEnv();
     const env = { ...process.env, DB_NAME: SCRATCH_DB, MIGRATIONS_DIR: migrationsDir };
     delete env.JAWSDB_URL;
+    Object.assign(env, extraEnv);
     return spawnSync('node', ['scripts/migrate.js'], {
       cwd: REPO_ROOT,
       env,
@@ -171,6 +167,29 @@ test('migrate.js apply/exit-code behavior', async (t) => {
     for (const file of realFiles) {
       assert.ok(recorded.has(file), `expected ${file} to be recorded in schema_migrations`);
     }
+  });
+
+  await t.test('migrates through JAWSDB_URL with an encoded password and a query string', async () => {
+    const dir = mkFixtureDir();
+    writeFixture(dir, '001_url_form.sql', 'CREATE TABLE widgets (id INT PRIMARY KEY);');
+    const user = encodeURIComponent(process.env.DB_USERNAME);
+    const password = encodeURIComponent(process.env.DB_PASSWORD);
+    const url = `mysql://${user}:${password}@${process.env.DB_HOST}:${process.env.DB_PORT}/${SCRATCH_DB}?charset=utf8mb4`;
+
+    const result = runMigrate(dir, { JAWSDB_URL: url });
+    assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+
+    const [rows] = await withScratchConn(conn => conn.execute('SELECT filename FROM schema_migrations'));
+    assert.deepEqual(rows.map(r => r.filename), ['001_url_form.sql']);
+  });
+
+  await t.test('an empty JAWSDB_URL fails the release instead of falling back to DB_*', async () => {
+    const dir = mkFixtureDir();
+    writeFixture(dir, '001_never_applied.sql', 'CREATE TABLE widgets (id INT PRIMARY KEY);');
+
+    const result = runMigrate(dir, { JAWSDB_URL: '' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /JAWSDB_URL is set but empty/);
   });
 
   await t.test('a comment containing a semicolon applies as one statement, not fragments', async () => {

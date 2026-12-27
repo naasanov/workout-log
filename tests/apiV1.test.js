@@ -681,7 +681,7 @@ test('apiV1 routes', async (t) => {
     assert.deepEqual(listB.body.data, []);
   });
 
-  // ── Nutrition entry (autonomous agent) ──────────────────────────────────
+  // ── Nutrition entry (autonomous agent, stubbed) ─────────────────────────
 
   // POST /nutrition/entry runs against the scripted fake model in tests/apiShortcutFood.test.js.
 });

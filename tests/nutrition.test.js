@@ -187,6 +187,14 @@ test('nutrition routes + store', async (t) => {
     assert.equal(resBody.data.sodium_mg, null);
   });
 
+  await t.test('POST /entries ignores a client-sent raw_llm_json and stores NULL', async () => {
+    const user = await createUser();
+    const { status, body } = await post(baseUrl, user, '/entries', entryBody({ raw_llm_json: { x: 1 } }));
+    assert.equal(status, 201);
+    const [[entry]] = await pool.query('SELECT raw_llm_json FROM food_entries WHERE id = ?', [body.data.id]);
+    assert.equal(entry.raw_llm_json, null);
+  });
+
   await t.test('POST /entries rejects an invalid body (bad meal enum)', async () => {
     const user = await createUser();
     const { status, body } = await post(baseUrl, user, '/entries', entryBody({ meal: 'brunch' }));
@@ -587,6 +595,99 @@ test('nutrition routes + store', async (t) => {
     const { body: limited } = await get(baseUrl, user, '/custom-foods/recent?limit=1');
     assert.equal(limited.data.length, 1);
     assert.equal(limited.data[0].name, 'Food B');
+  });
+
+  // ---- shared ingredient-row writer: every column survives create, update and custom food ----
+
+  const INGREDIENT_COLUMNS = [
+    'name', 'grams', 'source', 'source_ref', 'calories', 'protein_g', 'carbs_g', 'fat_g',
+    'fiber_g', 'sugar_g', 'sodium_mg', 'serving_qty', 'serving_label',
+  ];
+  const weightIng = ing({
+    name: 'Oats', grams: 80, source: 'usda', source_ref: 'fdc-42', calories: 300, protein_g: 10,
+    carbs_g: 54, fat_g: 5, fiber_g: 8, sugar_g: 1.5, sodium_mg: 12,
+  });
+  const servingIng = ing({
+    name: 'Dining hall pizza', grams: null, source: 'unc', source_ref: '9001', calories: 285,
+    protein_g: 12, carbs_g: 36, fat_g: 10, fiber_g: 2, sugar_g: 4, sodium_mg: 640,
+    serving_qty: 1.5, serving_label: 'slice',
+  });
+  const bareIng = ing({ name: 'Bare', grams: 10 });
+  const expectedRow = (i) => ({
+    name: i.name,
+    grams: i.grams ?? null,
+    source: i.source,
+    source_ref: i.source_ref ?? null,
+    calories: i.calories,
+    protein_g: i.protein_g,
+    carbs_g: i.carbs_g,
+    fat_g: i.fat_g,
+    fiber_g: i.fiber_g ?? null,
+    sugar_g: i.sugar_g ?? null,
+    sodium_mg: i.sodium_mg ?? null,
+    serving_qty: i.serving_qty ?? null,
+    serving_label: i.serving_label ?? null,
+  });
+  async function storedRows(table, parentCol, parentId) {
+    const [rows] = await pool.query(
+      `SELECT ${INGREDIENT_COLUMNS.join(', ')} FROM ${table} WHERE ${parentCol} = ? ORDER BY id ASC`,
+      [parentId],
+    );
+    return rows.map((r) => ({ ...r }));
+  }
+
+  await t.test('store.createEntry persists every ingredient column', async () => {
+    const user = await createUser();
+    const { id } = await store.createEntry(user.uuid, entryBody({
+      ingredients: [weightIng, servingIng, bareIng],
+    }));
+    const ings = [weightIng, servingIng, bareIng];
+    assert.deepEqual(await storedRows('food_entry_ingredients', 'entry_id', id), ings.map(expectedRow));
+
+    const read = await store.getEntry(user.uuid, id);
+    assert.equal(read.ingredients[1].serving_qty, 1.5);
+    assert.equal(read.ingredients[1].serving_label, 'slice');
+    assert.equal(read.ingredients[0].fiber_g, 8);
+  });
+
+  await t.test('store.createEntry stores NULL raw_llm_json when none is given', async () => {
+    const user = await createUser();
+    const { id } = await store.createEntry(user.uuid, entryBody());
+    const [[entry]] = await pool.query('SELECT raw_llm_json FROM food_entries WHERE id = ?', [id]);
+    assert.equal(entry.raw_llm_json, null);
+  });
+
+  await t.test('store.updateEntry replaces ingredient rows with every column intact', async () => {
+    const user = await createUser();
+    const { id } = await store.createEntry(user.uuid, entryBody({ ingredients: [bareIng] }));
+
+    const updated = await store.updateEntry(user.uuid, id, entryBody({ ingredients: [servingIng, weightIng] }));
+    assert.equal(updated.ingredients.length, 2);
+    assert.deepEqual(
+      await storedRows('food_entry_ingredients', 'entry_id', id),
+      [servingIng, weightIng].map(expectedRow),
+    );
+  });
+
+  await t.test('store.createCustomFood persists every ingredient column (create and update)', async () => {
+    const user = await createUser();
+    const created = await store.createCustomFood(user.uuid, {
+      kind: 'meal', status: 'saved', name: 'Mixed meal',
+      ingredients: [weightIng, bareIng], servings: [],
+    });
+    assert.deepEqual(
+      await storedRows('custom_food_ingredients', 'custom_food_id', created.id),
+      [weightIng, bareIng].map(expectedRow),
+    );
+
+    await store.updateCustomFood(user.uuid, created.id, {
+      kind: 'meal', status: 'saved', name: 'Mixed meal',
+      ingredients: [servingIng, weightIng], servings: [],
+    });
+    assert.deepEqual(
+      await storedRows('custom_food_ingredients', 'custom_food_id', created.id),
+      [servingIng, weightIng].map(expectedRow),
+    );
   });
 
   // ---- store.recentEntries boundary semantics ----

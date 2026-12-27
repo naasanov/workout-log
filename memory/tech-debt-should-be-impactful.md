@@ -20,6 +20,4 @@ test that hardcodes shared state and flakes under concurrency. Still require it 
 mechanical rather than an architecture decision, measurable before/after, and one coherent
 sweep. Size it like real work for one agent, not a five-minute deletion. Known standing
 candidates in workout-log: the ~44 remaining `.jsx`/`.js` files in `client/src` that never got
-the TypeScript migration, and `tests/migrate.test.js` hardcoding the schema
-`workout_log_test_migrate_scratch` instead of honoring `DB_NAME`, which makes it flake whenever
-two sessions run tests at once.
+the TypeScript migration.
