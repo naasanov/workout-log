@@ -6,6 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const db = require('../scripts/testDb');
 
+// The route module opens the DB pool on load, so the test env must be in place first.
+db.applyTestEnv();
+
 const MARKER = '<!-- peak-ui-feedback v1 -->';
 const { buildUiFeedbackComment } = db.requireTs('routes/uiFeedback.ts');
 
