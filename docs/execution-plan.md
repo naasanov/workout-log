@@ -141,6 +141,7 @@ Parallel group 6A
 - **Emails in public feedback issues (found 2026-12-17):** prod's feedback route writes the submitter's full email into the issue body on the public repo; 187 issues expose 5 distinct addresses. Fixed on the overhaul branch in 2.6; prod keeps doing it until cutover or a master fix. Scrubbing the existing issues needs the owner's go-ahead.
 - **Feedback token:** rotated 2026-12-19 on prod, staging and the review app (fine-grained, issues only); expires 2027-12-19. Box copy: PEAK_FEEDBACK_GITHUB_TOKEN.
 - **Distance unit (found 2026-12-27, before 3.8's screens):** distance sets are stored in meters; which unit the carry and distance screens show (meters, yards, miles, or following the lift unit) is not in the design doc. Ask with the Gate 3 choices.
+- **Master drift (found 2026-12-27):** master has 7 commits since the overhaul branched from it (Shortcut food endpoint date and multi-food fix, raw_llm_json, one DB connection resolver, per-checkout test databases, nutrition store writer). A trial merge conflicts in 8 files, mainly routes/apiV1.ts, routes/nutrition.ts, services/nutrition/store.ts and scripts/testDb.js. Merge master in before more nutrition or public API work.
 - **Image redaction job:** the owner believes it is still in Heroku Scheduler (2026-12-12); 0.3's cleanup job is a chance to confirm.
 
 ## 0.1 audit (2026-12-12)
