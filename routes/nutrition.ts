@@ -48,7 +48,8 @@ router.post('/entries', async (req, res): Promise<any> => {
   }
 
   try {
-    const { id, totals } = await store.createEntry(uuid, parsed.data);
+    // The client cannot set raw_llm_json; only the agent path stores its proposal.
+    const { id, totals } = await store.createEntry(uuid, { ...parsed.data, raw_llm_json: null });
     return res.status(201).json({ data: { ...totals, id }, message: 'Entry created' });
   } catch (error) {
     return handleSqlError(error, res);
