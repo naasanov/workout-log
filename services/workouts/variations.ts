@@ -10,7 +10,7 @@ import { parseISO } from 'date-fns';
 import pool from '../../database';
 import withTransaction from '../../utils/withTransaction';
 import { makeRoomAt } from './restore';
-import { activePoint, recalculateRecord } from './records';
+import { activePoint, insertReset, recalculateRecord } from './records';
 import type { MeasureType } from '../../shared/pure/recordRule';
 
 export type VariationSummary = {
@@ -23,6 +23,14 @@ export type VariationSummary = {
 };
 export type VariationBatchRow = VariationSummary & { movement_id: number };
 export type HistoryEntry = { weight: number | null; reps: number; date: Date | string };
+export type DetailedHistoryEntry = HistoryEntry & {
+    history_id: number;
+    measure_type: MeasureType;
+    duration_s: number | null;
+    distance_m: number | null;
+    note: string | null;
+    was_pr: boolean;
+};
 
 /** True if variationId is owned (via its movement/section chain) by uuid. */
 export async function ownsVariation(uuid: string, variationId: string): Promise<boolean> {
@@ -136,6 +144,11 @@ function parseBound(value: string): Date {
  * inclusive cutoff with `<=`.
  */
 export async function getHistory(variationId: string, from?: string, to?: string): Promise<HistoryEntry[]> {
+    return (await getHistoryDetailed(variationId, from, to)).map(({ weight, reps, date }) => ({ weight, reps, date }));
+}
+
+/** Like getHistory, with every column of each point (type, duration, distance, note, PR flag). */
+export async function getHistoryDetailed(variationId: string, from?: string, to?: string): Promise<DetailedHistoryEntry[]> {
     const { joins, where } = activePoint('h');
     const conditions = ['h.variation_id = ?', where];
     const params: unknown[] = [variationId];
@@ -155,13 +168,13 @@ export async function getHistory(variationId: string, from?: string, to?: string
     }
 
     const [rows] = await pool.query<RowDataPacket[]>(`
-        SELECT h.weight, h.reps, h.date
+        SELECT h.weight, h.reps, h.date, h.history_id, h.measure_type, h.duration_s, h.distance_m, h.note, h.was_pr
         FROM variation_history h
         ${joins}
         WHERE ${conditions.join(' AND ')}
         ORDER BY h.date ASC, h.history_id ASC
     `, params);
-    return rows as HistoryEntry[];
+    return rows.map(r => ({ ...r, was_pr: !!r.was_pr })) as DetailedHistoryEntry[];
 }
 
 /** Apply a partial field update (SET ?) to a variation. Returns whether a row was affected. */
@@ -260,11 +273,16 @@ export async function updateVariation(uuid: string, variationId: string, fields:
     const { weight, reps, date, ...columns } = fields;
     const id = Number(variationId);
     return withTransaction(async (conn) => {
+        if (typeof columns.measure_type === 'string') {
+            const [[current]] = await conn.query<RowDataPacket[]>('SELECT measure_type FROM variations WHERE variation_id = ? FOR UPDATE', [id]);
+            if (current && current.measure_type === columns.measure_type) delete columns.measure_type;
+            else if (current) await insertReset(conn, id, 'type_change');
+        }
         if (Object.keys(columns).length > 0) {
             await conn.query('UPDATE variations SET ? WHERE variation_id = ? AND deleted_at IS NULL', [columns, id]);
         }
         if (weight !== undefined || reps !== undefined) {
-            await recordEditedNumbers(conn, id, weight as number | undefined, reps as number | undefined, (date as Date | undefined) ?? new Date());
+            await recordEditedNumbers(conn, id, weight as number | undefined, reps as number | undefined, (date as Date | undefined) ?? new Date(Math.floor(Date.now() / 1000) * 1000));
         }
         if (weight !== undefined || reps !== undefined || 'measure_type' in columns) {
             await recalculateRecord(conn, id);

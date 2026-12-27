@@ -3,7 +3,7 @@
 // get_resource agent tools defined in analytics.ts. Every function threads
 // userUuid through and calls straight into services/workouts -- no new SQL.
 import * as workouts from '../../workouts';
-import type { HistoryEntry } from '../../workouts';
+import type { DetailedHistoryEntry } from '../../workouts';
 
 export async function getWorkoutTree(userUuid: string) {
   return workouts.getWorkoutTree(userUuid);
@@ -49,7 +49,7 @@ export async function listVariationHistory(
   variationId: string,
   from?: string,
   to?: string,
-): Promise<HistoryEntry[] | null> {
+): Promise<DetailedHistoryEntry[] | null> {
   if (!(await workouts.ownsVariation(userUuid, variationId))) return null;
-  return workouts.getHistory(variationId, from, to);
+  return workouts.getHistoryDetailed(variationId, from, to);
 }

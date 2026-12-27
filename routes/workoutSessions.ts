@@ -4,6 +4,7 @@ import { User } from '../types';
 import { parseBody, parseParams, parseQuery } from '../utils/validate';
 import * as sessions from '../services/workouts/sessions';
 import * as sets from '../services/workouts/sets';
+import { getWorkoutSummary } from '../services/workouts/summary';
 import { searchExercises } from '../services/workouts/exerciseSearch';
 import { NotFoundError } from '../services/workouts/errors';
 import {
@@ -28,6 +29,11 @@ router.get('/', async (req, res): Promise<any> => {
 router.get('/active', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;
     res.status(200).json({ data: await sessions.getActiveWorkout(uuid), message: 'Successfully retrieved the active workout' });
+});
+
+router.get('/summary', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    res.status(200).json({ data: await getWorkoutSummary(uuid), message: 'Successfully retrieved the workout summary' });
 });
 
 router.get('/exercise-search', async (req, res): Promise<any> => {

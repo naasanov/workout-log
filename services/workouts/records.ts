@@ -1,6 +1,6 @@
 // A variation's record is its best active point under shared/pure/recordRule.ts, cached on the
 // variation row. Every write that adds, edits, deletes or restores a point recalculates in-transaction.
-import { RowDataPacket } from 'mysql2';
+import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import type { PoolConnection } from 'mysql2/promise';
 import { bestPoint, markPRs, type MeasureType } from '../../shared/pure/recordRule';
 
@@ -23,9 +23,32 @@ export function activePoint(h = 'h'): { joins: string; where: string } {
     };
 }
 
-// Points before the variation's latest record reset do not count. Until a resets table exists, none are cut off.
-async function resetCutoff(_conn: PoolConnection, _variationId: number): Promise<Date | null> {
-    return null;
+/**
+ * Joins and condition for points after the variation's latest record reset. A point counts when it is
+ * dated after the reset, or in the reset's own second and created after the marker.
+ */
+export function afterReset(h = 'h'): { join: string; where: string } {
+    return {
+        join: `LEFT JOIN variation_record_resets lr ON lr.reset_id = (
+                SELECT r2.reset_id FROM variation_record_resets r2 WHERE r2.variation_id = ${h}.variation_id
+                ORDER BY r2.reset_at DESC, r2.reset_id DESC LIMIT 1)`,
+        where: `(lr.reset_id IS NULL OR ${h}.date > lr.reset_at OR (${h}.date >= lr.reset_at AND ${h}.history_id > lr.after_history_id))`,
+    };
+}
+
+export type ResetReason = 'manual' | 'type_change';
+
+/** Places a reset marker at now (to the second) for a variation. Callers recalculate afterwards. */
+export async function insertReset(conn: PoolConnection, variationId: number, reason: ResetReason, now: Date = new Date()): Promise<number> {
+    const [[{ last }]] = await conn.query<RowDataPacket[]>(
+        'SELECT COALESCE(MAX(history_id), 0) AS last FROM variation_history',
+    );
+    const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
+    const [result] = await conn.query<ResultSetHeader>(
+        'INSERT INTO variation_record_resets (variation_id, reset_at, reason, after_history_id) VALUES (?, ?, ?, ?)',
+        [variationId, at, reason, last],
+    );
+    return result.insertId;
 }
 
 /**
@@ -40,14 +63,15 @@ export async function recalculateRecord(conn: PoolConnection, variationId: numbe
     if (!variation) return;
     const type = variation.measure_type as MeasureType;
     const { joins, where } = activePoint('h');
-    const cutoff = await resetCutoff(conn, variationId);
+    const reset = afterReset('h');
     const [rows] = await conn.query<RowDataPacket[]>(`
         SELECT h.history_id, h.weight, h.reps, h.duration_s, h.distance_m, h.date, h.was_pr
         FROM variation_history h
         ${joins}
-        WHERE h.variation_id = ? AND h.measure_type = ? AND ${where}${cutoff ? ' AND h.date > ?' : ''}
+        ${reset.join}
+        WHERE h.variation_id = ? AND h.measure_type = ? AND ${where} AND ${reset.where}
         ORDER BY h.date, h.history_id
-    `, cutoff ? [variationId, type, cutoff] : [variationId, type]);
+    `, [variationId, type]);
     const points = rows as (PointRow & { was_pr: number })[];
 
     const flags = markPRs(type, points);

@@ -786,8 +786,10 @@ test('workout sessions', async (t) => {
     assert.equal(fresh.record_history_id, null);
     assert.equal((await one('SELECT COUNT(*) AS n FROM variation_history WHERE variation_id = ?', [variationId])).n, 3);
     assert.equal((await patch({ measure_type: 'sprint' })).status, 400);
+    // Every type change places a reset, so going back does not revive the older points.
     await setType(user, variationId, 'weight_reps');
-    assert.equal((await variationRow(variationId)).weight, 110);
+    assert.equal((await variationRow(variationId)).weight, null);
+    assert.equal((await one("SELECT COUNT(*) AS n FROM variation_record_resets WHERE variation_id = ? AND reason = 'type_change'", [variationId])).n, 2);
   });
 
   await t.test('a set that duplicates the creation weight cannot lose it: the baseline becomes a point', async () => {

@@ -8,6 +8,9 @@ import { authenticateToken } from "./auth";
 import { User } from '../types';
 import * as store from '../services/workouts';
 import { parseBody, parseParams } from '../utils/validate';
+import * as points from '../services/workouts/points';
+import { chartQuerySchema, createPointBodySchema, resetParamsSchema } from '../schemas/workoutSessions';
+import { parseQuery } from '../utils/validate';
 import { moveVariationBodySchema, movementParamsSchema, orderBodySchema, variationParamsSchema } from '../schemas/workouts';
 
 const router = Router();
@@ -49,6 +52,44 @@ router.post('/:variationId/restore', async (req, res): Promise<any> => {
         return res.status(404).json({ message: `No deleted variation with id ${variationId}` });
     }
     res.status(200).json({ data, message: `Successfully restored variation with id ${variationId}` });
+})
+
+// The variation view: details, record, est. 1RM, resets and every history point (404 when not owned)
+router.get('/:variationId/history', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await points.getVariationHistory(uuid, variationId);
+    if (!data) return res.status(404).json({ message: `Variation with id ${variationId} not found` });
+    res.status(200).json({ data, message: `Successfully retrieved history of variation with id ${variationId}` });
+})
+
+router.get('/:variationId/chart', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const { all_sets } = parseQuery(chartQuerySchema, req);
+    const { uuid }: User = res.locals.user;
+    const data = await points.getChart(uuid, variationId, all_sets === '1');
+    if (!data) return res.status(404).json({ message: `Variation with id ${variationId} not found` });
+    res.status(200).json({ data, message: `Successfully retrieved chart of variation with id ${variationId}` });
+})
+
+// "Record set": a manual history point
+router.post('/:variationId/history', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const body = parseBody(createPointBodySchema, req);
+    const { uuid }: User = res.locals.user;
+    res.status(201).json({ data: await points.createPoint(uuid, variationId, body), message: `Successfully recorded a set for variation with id ${variationId}` });
+})
+
+router.post('/:variationId/reset-record', async (req, res): Promise<any> => {
+    const { variationId } = parseParams(variationParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    res.status(201).json({ data: await points.resetRecord(uuid, variationId), message: `Successfully reset the record of variation with id ${variationId}` });
+})
+
+router.delete('/:variationId/reset-record/:resetId', async (req, res): Promise<any> => {
+    const { variationId, resetId } = parseParams(resetParamsSchema, req);
+    const { uuid }: User = res.locals.user;
+    res.status(200).json({ data: await points.undoReset(uuid, variationId, resetId), message: `Successfully undid reset with id ${resetId}` });
 })
 
 // POST

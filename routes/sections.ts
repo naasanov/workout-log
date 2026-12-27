@@ -62,6 +62,12 @@ router.post('/', async (req, res): Promise<any> => {
     })
 })
 
+// The whole records board: muscle groups, exercises and variations with record, est. 1RM and flags
+router.get('/tree', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    res.status(200).json({ data: await store.getWorkoutTree(uuid), message: 'Successfully retrieved the records board' });
+})
+
 // GET many
 router.get('/user', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;

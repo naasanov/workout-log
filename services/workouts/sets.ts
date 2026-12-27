@@ -20,7 +20,7 @@ export type SetInput = {
     note?: string | null;
 };
 
-type SetValues = { weight: number | null; reps: number | null; duration_s: number | null; distance_m: number | null };
+export type SetValues = { weight: number | null; reps: number | null; duration_s: number | null; distance_m: number | null };
 
 export type SetResult = { set: SetOut; best: RecordOut | null; unit: WeightUnit };
 
@@ -64,7 +64,7 @@ export function validateSetValues(type: MeasureType, values: SetValues): SetValu
 }
 
 /** The input's weight is in `unit`; a field absent from the input keeps its `base` value. */
-function mergeInput(base: SetValues, input: SetInput, unit: WeightUnit): SetValues {
+export function mergeInput(base: SetValues, input: SetInput, unit: WeightUnit): SetValues {
     const merged = { ...base };
     for (const field of FIELDS) {
         const value = input[field];
@@ -74,7 +74,7 @@ function mergeInput(base: SetValues, input: SetInput, unit: WeightUnit): SetValu
     return merged;
 }
 
-const EMPTY: SetValues = { weight: null, reps: null, duration_s: null, distance_m: null };
+export const EMPTY: SetValues = { weight: null, reps: null, duration_s: null, distance_m: null };
 
 async function loadResult(uuid: string, setId: number, unit: WeightUnit): Promise<SetResult> {
     const [[row]] = await pool.query<RowDataPacket[]>(`
@@ -135,55 +135,75 @@ export async function addSet(
     return loadResult(uuid, setId, liftUnit);
 }
 
-/** A set the caller owns, locked, with its exercise's measure type. `deleted` selects live or removed sets. */
-async function lockSet(conn: import('mysql2/promise').PoolConnection, uuid: string, setId: number, deleted: boolean): Promise<RowDataPacket> {
+/**
+ * A point the caller owns, locked, as a set (it belongs to a live workout card) or, with `any`, also a manual
+ * point under a live variation. `deleted` selects live or removed points.
+ */
+export async function lockPoint(
+    conn: import('mysql2/promise').PoolConnection,
+    uuid: string,
+    pointId: number,
+    deleted: boolean,
+    any = false,
+): Promise<RowDataPacket> {
     const [[row]] = await conn.query<RowDataPacket[]>(`
-        SELECT h.*, we.measure_type AS exercise_type FROM variation_history h
-        JOIN workouts w ON w.workout_id = h.workout_id AND w.user_uuid = UUID_TO_BIN(?) AND w.deleted_at IS NULL
-        JOIN workout_exercises we ON we.workout_exercise_id = h.workout_exercise_id AND we.deleted_at IS NULL
+        SELECT h.* FROM variation_history h
+        LEFT JOIN workouts w ON w.workout_id = h.workout_id
+        LEFT JOIN workout_exercises we ON we.workout_exercise_id = h.workout_exercise_id
+        LEFT JOIN variations v ON v.variation_id = h.variation_id
+        LEFT JOIN movements m ON m.movement_id = v.movement_id
+        LEFT JOIN sections s ON s.section_id = m.section_id
         WHERE h.history_id = ? AND h.deleted_at IS ${deleted ? 'NOT NULL' : 'NULL'}
-        FOR UPDATE
-    `, [uuid, setId]);
-    if (!row) throw new NotFoundError(`Set with id ${setId} not found`);
+            AND ((h.workout_id IS NOT NULL AND w.user_uuid = UUID_TO_BIN(?) AND w.deleted_at IS NULL AND we.deleted_at IS NULL)
+                ${any ? 'OR (h.workout_id IS NULL AND s.user_uuid = UUID_TO_BIN(?) AND v.deleted_at IS NULL AND m.deleted_at IS NULL AND s.deleted_at IS NULL)' : ''})
+        FOR UPDATE OF h
+    `, any ? [pointId, uuid, uuid] : [pointId, uuid]);
+    if (!row) throw new NotFoundError(`${any ? 'History point' : 'Set'} with id ${pointId} not found`);
     return row;
+}
+
+/** Edits a locked point's numbers, note and optionally date; unsent fields keep their value. Recalculates. */
+export async function editPoint(
+    conn: import('mysql2/promise').PoolConnection,
+    row: RowDataPacket,
+    input: SetInput,
+    unit: WeightUnit,
+    date?: Date,
+): Promise<void> {
+    const type = row.measure_type as MeasureType;
+    const current: SetValues = { weight: row.weight, reps: row.reps, duration_s: row.duration_s, distance_m: row.distance_m };
+    const values = validateSetValues(type, mergeInput(current, input, unit));
+    await conn.query(
+        'UPDATE variation_history h SET weight = ?, reps = ?, duration_s = ?, distance_m = ?, note = ?, date = ? WHERE history_id = ?',
+        [values.weight, values.reps, values.duration_s, values.distance_m, input.note === undefined ? row.note : input.note, date ?? row.date, row.history_id],
+    );
+    if (row.variation_id != null) await recalculateRecord(conn, row.variation_id);
+    if (row.workout_exercise_id != null) await refreshSnapshot(conn, row.workout_exercise_id);
+}
+
+/** Soft-deletes or restores a locked point and recalculates its variation's record. */
+export async function setPointDeleted(conn: import('mysql2/promise').PoolConnection, row: RowDataPacket, deleted: boolean): Promise<void> {
+    await conn.query(`UPDATE variation_history SET deleted_at = ${deleted ? 'NOW()' : 'NULL'} WHERE history_id = ?`, [row.history_id]);
+    if (row.variation_id != null) await recalculateRecord(conn, row.variation_id);
 }
 
 /** Edits a set's numbers or note; fields not sent keep their value. The record recalculates. */
 export async function updateSet(uuid: string, setId: number, input: SetInput): Promise<SetResult> {
     const { liftUnit } = await getUnitSettings(uuid);
-    await withTransaction(async (conn) => {
-        const row = await lockSet(conn, uuid, setId, false);
-        const type = row.exercise_type as MeasureType;
-        const current: SetValues = { weight: row.weight, reps: row.reps, duration_s: row.duration_s, distance_m: row.distance_m };
-        const values = validateSetValues(type, mergeInput(current, input, liftUnit));
-        await conn.query(
-            'UPDATE variation_history SET weight = ?, reps = ?, duration_s = ?, distance_m = ?, note = ? WHERE history_id = ?',
-            [values.weight, values.reps, values.duration_s, values.distance_m, input.note === undefined ? row.note : input.note, setId],
-        );
-        if (row.variation_id != null) await recalculateRecord(conn, row.variation_id);
-        await refreshSnapshot(conn, row.workout_exercise_id);
-    });
+    await withTransaction(async (conn) => editPoint(conn, await lockPoint(conn, uuid, setId, false), input, liftUnit));
     return loadResult(uuid, setId, liftUnit);
 }
 
 /** Soft-deletes a set; the record falls back to the next best. */
 export async function deleteSet(uuid: string, setId: number): Promise<SetResult> {
     const { liftUnit } = await getUnitSettings(uuid);
-    await withTransaction(async (conn) => {
-        const row = await lockSet(conn, uuid, setId, false);
-        await conn.query('UPDATE variation_history SET deleted_at = NOW() WHERE history_id = ?', [setId]);
-        if (row.variation_id != null) await recalculateRecord(conn, row.variation_id);
-    });
+    await withTransaction(async (conn) => setPointDeleted(conn, await lockPoint(conn, uuid, setId, false), true));
     return loadResult(uuid, setId, liftUnit);
 }
 
 /** Restores a deleted set into its still-present exercise card. */
 export async function restoreSet(uuid: string, setId: number): Promise<SetResult> {
     const { liftUnit } = await getUnitSettings(uuid);
-    await withTransaction(async (conn) => {
-        const row = await lockSet(conn, uuid, setId, true);
-        await conn.query('UPDATE variation_history SET deleted_at = NULL WHERE history_id = ?', [setId]);
-        if (row.variation_id != null) await recalculateRecord(conn, row.variation_id);
-    });
+    await withTransaction(async (conn) => setPointDeleted(conn, await lockPoint(conn, uuid, setId, true), false));
     return loadResult(uuid, setId, liftUnit);
 }

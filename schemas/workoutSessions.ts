@@ -71,3 +71,13 @@ export const exerciseSearchQuerySchema = z.object({
     q: z.string().max(100).default(''),
     split_id: z.string().regex(/^\d+$/, 'must be a positive integer').transform(Number).pipe(idSchema).optional(),
 });
+
+export const historyParamsSchema = z.object({ historyId: idParamSchema });
+export const resetParamsSchema = z.object({ variationId: idParamSchema, resetId: idParamSchema });
+
+export const createPointBodySchema = createSetBodySchema.extend({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD').optional(),
+}).strict();
+export const patchPointBodySchema = createPointBodySchema;
+
+export const chartQuerySchema = z.object({ all_sets: z.enum(['0', '1']).default('0') });

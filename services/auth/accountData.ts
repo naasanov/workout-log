@@ -88,14 +88,25 @@ export async function buildExport(uuid: string) {
     uuid,
   );
   const variations = await rows(
-    `SELECT v.variation_id AS variationId, v.movement_id AS movementId, v.label, v.weight, v.reps, v.date, v.notes
+    `SELECT v.variation_id AS variationId, v.movement_id AS movementId, v.label, v.weight, v.reps, v.date, v.notes, v.measure_type AS measureType,
+            v.record_duration_s AS recordDurationS, v.record_distance_m AS recordDistanceM
      FROM variations v JOIN movements m ON m.movement_id = v.movement_id
      JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY v.variation_id`,
     uuid,
   );
+  const resets = await rows(
+    `SELECT r.variation_id AS variationId, r.reset_at AS resetAt, r.reason
+     FROM variation_record_resets r JOIN variations v ON v.variation_id = r.variation_id
+     JOIN movements m ON m.movement_id = v.movement_id
+     JOIN sections s ON s.section_id = m.section_id
+     WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY r.reset_id`,
+    uuid,
+  );
   const activeHistory = activePoint('h');
   const history = await rows(
-    `SELECT h.variation_id AS variationId, h.weight, h.reps, h.date
+    `SELECT h.variation_id AS variationId, h.history_id AS historyId, h.weight, h.reps, h.duration_s AS durationS,
+            h.distance_m AS distanceM, h.measure_type AS measureType, h.note, h.was_pr AS wasPr, h.date,
+            h.workout_id AS workoutId, h.workout_exercise_id AS workoutExerciseId
      FROM variation_history h JOIN variations v ON v.variation_id = h.variation_id
      JOIN movements m ON m.movement_id = v.movement_id
      JOIN sections s ON s.section_id = m.section_id ${activeHistory.joins}
@@ -103,6 +114,11 @@ export async function buildExport(uuid: string) {
     uuid,
   );
   const historyByVariation = new Map<number, RowDataPacket[]>();
+  const resetsByVariation = new Map<number, RowDataPacket[]>();
+  for (const { variationId, ...entry } of resets) {
+    if (!resetsByVariation.has(variationId)) resetsByVariation.set(variationId, []);
+    resetsByVariation.get(variationId)!.push(entry as RowDataPacket);
+  }
   for (const { variationId, ...entry } of history) {
     if (!historyByVariation.has(variationId)) historyByVariation.set(variationId, []);
     historyByVariation.get(variationId)!.push(entry as RowDataPacket);
@@ -110,7 +126,7 @@ export async function buildExport(uuid: string) {
   const variationsByMovement = new Map<number, unknown[]>();
   for (const { movementId, ...v } of variations) {
     if (!variationsByMovement.has(movementId)) variationsByMovement.set(movementId, []);
-    variationsByMovement.get(movementId)!.push({ ...v, history: historyByVariation.get(v.variationId) ?? [] });
+    variationsByMovement.get(movementId)!.push({ ...v, history: historyByVariation.get(v.variationId) ?? [], resets: resetsByVariation.get(v.variationId) ?? [] });
   }
   const movementsBySection = new Map<number, unknown[]>();
   for (const { sectionId, ...m } of movements) {
@@ -118,6 +134,36 @@ export async function buildExport(uuid: string) {
     movementsBySection.get(sectionId)!.push({ ...m, variations: variationsByMovement.get(m.movementId) ?? [] });
   }
   const workouts = sections.map(({ sectionId, ...s }) => ({ ...s, movements: movementsBySection.get(sectionId) ?? [] }));
+
+  const splits = await rows(
+    `SELECT split_id AS splitId, label, position FROM splits WHERE ${byUser} AND deleted_at IS NULL ORDER BY position, split_id`,
+    uuid,
+  );
+  const workoutSessions = await rows(
+    `SELECT workout_id AS workoutId, split_id AS splitId, split_label AS splitLabel, started_at AS startedAt,
+            ended_at AS endedAt, logged_past AS loggedPast, note
+     FROM workouts WHERE ${byUser} AND deleted_at IS NULL ORDER BY workout_id`,
+    uuid,
+  );
+  const workoutExercises = await rows(
+    `SELECT we.workout_exercise_id AS workoutExerciseId, we.workout_id AS workoutId, we.variation_id AS variationId,
+            we.section_label AS sectionLabel, we.movement_label AS movementLabel, we.variation_label AS variationLabel,
+            we.measure_type AS measureType, we.position
+     FROM workout_exercises we JOIN workouts w ON w.workout_id = we.workout_id
+     WHERE w.${byUser} AND w.deleted_at IS NULL AND we.deleted_at IS NULL ORDER BY we.workout_exercise_id`,
+    uuid,
+  );
+  // Sets of a deleted variation no longer appear under the tree; they are listed here with their workout.
+  const detachedSets = await rows(
+    `SELECT h.history_id AS historyId, h.workout_id AS workoutId, h.workout_exercise_id AS workoutExerciseId,
+            h.weight, h.reps, h.duration_s AS durationS, h.distance_m AS distanceM, h.measure_type AS measureType,
+            h.note, h.was_pr AS wasPr, h.date
+     FROM variation_history h JOIN workouts w ON w.workout_id = h.workout_id
+     JOIN workout_exercises we ON we.workout_exercise_id = h.workout_exercise_id
+     WHERE h.variation_id IS NULL AND w.${byUser} AND w.deleted_at IS NULL AND we.deleted_at IS NULL AND h.deleted_at IS NULL
+     ORDER BY h.history_id`,
+    uuid,
+  );
 
   const bodyWeight = await rows(`SELECT weight, date FROM body_weight WHERE ${byUser} ORDER BY date, id`, uuid);
 
@@ -239,6 +285,7 @@ export async function buildExport(uuid: string) {
       },
     },
     workouts,
+    workoutLog: { splits, workouts: workoutSessions, workoutExercises, detachedSets },
     bodyWeight,
     nutrition: {
       goals: goals ?? null,

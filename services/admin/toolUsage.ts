@@ -2,6 +2,7 @@
 // once however many logs it holds, and logs count whether made by hand or by the assistant.
 import type { RowDataPacket } from 'mysql2';
 import pool from '../../database';
+import { activePoint } from '../workouts/records';
 import type { AdminToolWeek } from '../../shared/adminUsage';
 import { addDays, eachDay, localDayOf, msToSqlUtc, safeZone, utcStringToMs, weekStart } from './localDays';
 
@@ -25,14 +26,14 @@ export async function getToolUsage(from: string, to: string, userUuid?: string):
   const winEnd = msToSqlUtc(Date.parse(`${addDays(to, 2)}T00:00:00Z`));
   const skipExcluded = userUuid ? '' : 'AND u.exclude_from_stats = 0';
 
-  const dated = async (table: string, userColumn: string, dateColumn: string, joins = ''): Promise<RowDataPacket[]> => {
+  const dated = async (table: string, userColumn: string, dateColumn: string, joins = '', extraWhere = ''): Promise<RowDataPacket[]> => {
     const uc = userClause(userUuid, userColumn);
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT BIN_TO_UUID(${userColumn}) AS userUuid, u.time_zone AS timeZone,
               DATE_FORMAT(${dateColumn}, '%Y-%m-%d %H:%i') AS minute
        FROM ${table} ${joins}
        JOIN users u ON u.user_uuid = ${userColumn}
-       WHERE ${dateColumn} >= ? AND ${dateColumn} < ? ${uc.sql} ${skipExcluded}
+       WHERE ${dateColumn} >= ? AND ${dateColumn} < ? ${extraWhere} ${uc.sql} ${skipExcluded}
        GROUP BY ${userColumn}, u.time_zone, DATE_FORMAT(${dateColumn}, '%Y-%m-%d %H:%i')`,
       [winStart, winEnd, ...uc.params],
     );
@@ -40,8 +41,10 @@ export async function getToolUsage(from: string, to: string, userUuid?: string):
   };
 
   const sectionJoin = `JOIN movements mo ON mo.movement_id = v.movement_id JOIN sections s ON s.section_id = mo.section_id`;
-  const [history, variations, weighIns] = await Promise.all([
-    dated('variation_history vh', 's.user_uuid', 'vh.date', `JOIN variations v ON v.variation_id = vh.variation_id ${sectionJoin}`),
+  const active = activePoint('vh');
+  const [history, sessions, variations, weighIns] = await Promise.all([
+    dated('variation_history vh', 's.user_uuid', 'vh.date', `JOIN variations v ON v.variation_id = vh.variation_id ${sectionJoin} ${active.joins}`, `AND ${active.where}`),
+    dated('workouts w', 'w.user_uuid', 'w.started_at', '', 'AND w.deleted_at IS NULL'),
     dated('variations v', 's.user_uuid', 'v.date', sectionJoin),
     dated('body_weight bw', 'bw.user_uuid', 'bw.date'),
   ]);
@@ -63,6 +66,7 @@ export async function getToolUsage(from: string, to: string, userUuid?: string):
     }
   };
   addLocal('workouts', history);
+  addLocal('workouts', sessions);
   addLocal('workouts', variations);
   addLocal('weighIns', weighIns);
   // food_entries.date is already the user's local calendar date.
