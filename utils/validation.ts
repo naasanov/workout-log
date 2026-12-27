@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { isValid, parseISO } from "date-fns";
 import { WORKOUT_LABEL_MAX } from "../shared/pure/limits";
+import { MEASURE_TYPES } from "../shared/pure/recordRule";
 
 /**
  * Validates a conventional mySql integer id. If provided a `Response` object, 
@@ -70,7 +71,7 @@ function validateVariation(body: any, res?: Response) {
         return false;
     }
     
-    const { label, weight, reps, date, notes } = body;
+    const { label, weight, reps, date, notes, measure_type } = body;
     if (label !== undefined && !validateLabel(label, res)) {
         return false;
     }
@@ -90,6 +91,10 @@ function validateVariation(body: any, res?: Response) {
     }
     if (notes !== undefined && notes !== null && typeof notes !== 'string') {
         message += "Notes must be a string\n";
+        valid = false;
+    }
+    if (measure_type !== undefined && !MEASURE_TYPES.includes(measure_type)) {
+        message += `Measure type must be one of: ${MEASURE_TYPES.join(', ')}\n`;
         valid = false;
     }
     if (typeof notes === 'string' && notes.length > 2000) {

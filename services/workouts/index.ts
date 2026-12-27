@@ -6,3 +6,4 @@ export * from './movements';
 export * from './variations';
 export * from './tree';
 export * from './order';
+export * from './records';

@@ -1,6 +1,7 @@
 import type { RowDataPacket } from 'mysql2';
 import pool from '../../database';
 import { formatInviteCode } from './inviteCodes';
+import { activePoint } from '../workouts/records';
 
 const byUser = 'user_uuid = UUID_TO_BIN(?)';
 
@@ -37,6 +38,16 @@ export async function deleteAccount(uuid: string): Promise<void> {
     ]) {
       await conn.query(`DELETE FROM ${table} WHERE ${byUser}`, [uuid]);
     }
+    // Sets go with their workouts. Manual points sit under the sections tree, whose deletion would only
+    // detach them (variation_id SET NULL) and leave them behind, so they are deleted first.
+    await conn.query(
+      `DELETE h FROM variation_history h
+       JOIN variations v ON v.variation_id = h.variation_id
+       JOIN movements m ON m.movement_id = v.movement_id
+       JOIN sections s ON s.section_id = m.section_id
+       WHERE h.workout_id IS NULL AND s.${byUser}`,
+      [uuid],
+    );
     await conn.query(`UPDATE ai_usage SET user_uuid = NULL WHERE ${byUser}`, [uuid]);
     await conn.query(`DELETE FROM users WHERE ${byUser}`, [uuid]);
     await conn.commit();
@@ -82,11 +93,13 @@ export async function buildExport(uuid: string) {
      JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY v.variation_id`,
     uuid,
   );
+  const activeHistory = activePoint('h');
   const history = await rows(
     `SELECT h.variation_id AS variationId, h.weight, h.reps, h.date
      FROM variation_history h JOIN variations v ON v.variation_id = h.variation_id
      JOIN movements m ON m.movement_id = v.movement_id
-     JOIN sections s ON s.section_id = m.section_id WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY h.history_id`,
+     JOIN sections s ON s.section_id = m.section_id ${activeHistory.joins}
+     WHERE s.${byUser} AND s.deleted_at IS NULL AND m.deleted_at IS NULL AND v.deleted_at IS NULL AND ${activeHistory.where} ORDER BY h.history_id`,
     uuid,
   );
   const historyByVariation = new Map<number, RowDataPacket[]>();

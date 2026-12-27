@@ -1124,13 +1124,13 @@ test('workouts routes (sections, movements, variations)', async (t) => {
         assert.equal(getBody.data.weight, 100);
       });
 
-      await t.test('rejects fields outside label/weight/reps/date/notes', async () => {
+      await t.test('rejects fields outside label/weight/reps/date/notes/measure_type', async () => {
         const user = await db.createTestUser();
         const { variationId } = await makeChain(baseUrl, user, { label: 'V', reps: 0 });
 
         const { status, body } = await patchVariation(baseUrl, user, variationId, { foo: 'bar' });
         assert.equal(status, 400);
-        assert.equal(body.message, 'Invalid fields: foo. Allowed fields are: label, weight, reps, date, notes.');
+        assert.equal(body.message, 'Invalid fields: foo. Allowed fields are: label, weight, reps, date, notes, measure_type.');
       });
 
       await t.test('rejects an empty body', async () => {

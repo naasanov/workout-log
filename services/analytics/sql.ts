@@ -5,6 +5,7 @@
 // out injection regardless of their content.
 import { Agg, Bucket } from './types';
 import { ParsedMetric } from './metric';
+import { activePoint } from '../workouts/records';
 
 /** Per-day reduction of raw rows before they're grouped into buckets. Not caller-controlled. */
 export type DayAgg = 'avg' | 'sum' | 'max';
@@ -81,8 +82,9 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
         // under the `vh.reps IS NOT NULL` condition added below.
         : 'vh.weight * (1 + vh.reps / 30.0)';
 
+      const active = activePoint('vh');
       const conditions = ['vh.variation_id = ?', 's.user_uuid = UUID_TO_BIN(?)', 'vh.weight IS NOT NULL',
-        'v.deleted_at IS NULL', 'm.deleted_at IS NULL', 's.deleted_at IS NULL'];
+        'v.deleted_at IS NULL', 'm.deleted_at IS NULL', 's.deleted_at IS NULL', active.where];
       if (parsed.field !== 'weight') conditions.push('vh.reps IS NOT NULL');
 
       return {
@@ -91,7 +93,8 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
         fromSql: `variation_history vh
                    JOIN variations v ON v.variation_id = vh.variation_id
                    JOIN movements m ON m.movement_id = v.movement_id
-                   JOIN sections s ON s.section_id = m.section_id`,
+                   JOIN sections s ON s.section_id = m.section_id
+                   ${active.joins}`,
         dateExpr: 'vh.date',
         dateColumnType: 'datetime',
         valueExpr,

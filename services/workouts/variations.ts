@@ -5,10 +5,13 @@
 // Variations are owned transitively: variation -> movement -> section ->
 // user. Every lookup here confirms that chain via a join.
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
+import type { PoolConnection } from 'mysql2/promise';
 import { parseISO } from 'date-fns';
 import pool from '../../database';
 import withTransaction from '../../utils/withTransaction';
 import { makeRoomAt } from './restore';
+import { activePoint, recalculateRecord } from './records';
+import type { MeasureType } from '../../shared/pure/recordRule';
 
 export type VariationSummary = {
     id: number;
@@ -45,13 +48,14 @@ export async function createVariation(
     weight: number | undefined,
     reps: number | undefined,
     date: Date,
+    measureType: MeasureType = 'weight_reps',
 ): Promise<number> {
     const [result] = await pool.query<ResultSetHeader>(`
-        INSERT INTO variations (movement_id, label, weight, reps, date, position)
-        SELECT ?, ?, ?, ?, ?, COALESCE(MAX(position) + 1, 0)
+        INSERT INTO variations (movement_id, label, weight, reps, date, position, measure_type)
+        SELECT ?, ?, ?, ?, ?, COALESCE(MAX(position) + 1, 0), ?
         FROM variations
         WHERE movement_id = ?
-    `, [movementId, label, weight, reps, date, movementId]);
+    `, [movementId, label, weight, reps, date, measureType, movementId]);
     return result.insertId;
 }
 
@@ -132,28 +136,30 @@ function parseBound(value: string): Date {
  * inclusive cutoff with `<=`.
  */
 export async function getHistory(variationId: string, from?: string, to?: string): Promise<HistoryEntry[]> {
-    const conditions = ['variation_id = ?'];
+    const { joins, where } = activePoint('h');
+    const conditions = ['h.variation_id = ?', where];
     const params: unknown[] = [variationId];
 
     if (from) {
-        conditions.push('date >= ?');
+        conditions.push('h.date >= ?');
         params.push(parseBound(from));
     }
     if (to) {
         if (DATE_ONLY_RE.test(to)) {
-            conditions.push('date < ?');
+            conditions.push('h.date < ?');
             params.push(new Date(parseBound(to).getTime() + ONE_DAY_MS));
         } else {
-            conditions.push('date <= ?');
+            conditions.push('h.date <= ?');
             params.push(parseBound(to));
         }
     }
 
     const [rows] = await pool.query<RowDataPacket[]>(`
-        SELECT weight, reps, date
-        FROM variation_history
+        SELECT h.weight, h.reps, h.date
+        FROM variation_history h
+        ${joins}
         WHERE ${conditions.join(' AND ')}
-        ORDER BY date ASC
+        ORDER BY h.date ASC, h.history_id ASC
     `, params);
     return rows as HistoryEntry[];
 }
@@ -166,54 +172,6 @@ export async function updateVariationFields(variationId: string, fields: Record<
         WHERE variation_id = ? AND deleted_at IS NULL
     `, [fields, variationId]);
     return result.affectedRows > 0;
-}
-
-/**
- * Best-effort append to variation_history after a weight/reps-touching
- * PATCH. Compares the variation's post-update weight/reps against the most
- * recent existing history row (not pre-PATCH values); inserts a baseline
- * row when no history exists yet, even if nothing actually changed. Never
- * inserts when the variation has no weight (a history point needs a weight
- * to be plottable), or when values match the latest row. Runs in a
- * transaction and swallows all errors -- callers must not fail the PATCH
- * response over history logging.
- */
-export async function appendHistoryIfChanged(variationId: string, historyDate: Date): Promise<void> {
-    try {
-        await withTransaction(async (conn) => {
-            const [[current]] = await conn.query<RowDataPacket[]>(`
-                SELECT weight, reps FROM variations
-                WHERE variation_id = ?
-            `, [variationId]);
-            if (!current || current.weight == null) {
-                // A history point needs a weight to be plottable.
-                return;
-            }
-
-            const [latestHistory] = await conn.query<RowDataPacket[]>(`
-                SELECT weight, reps FROM variation_history
-                WHERE variation_id = ?
-                ORDER BY date DESC, history_id DESC
-                LIMIT 1
-            `, [variationId]);
-            const latest = latestHistory.length > 0 ? latestHistory[0] : null;
-            // Legacy history rows predate reps tracking and have reps IS NULL;
-            // variations.reps is NOT NULL DEFAULT 0, so treat null and 0 as
-            // the same "no reps recorded" value to avoid a spurious history
-            // row on the first edit after a variation with old history rows.
-            const repsEqual = (latest?.reps ?? 0) === (current.reps ?? 0);
-            const weightEqual = latest !== null && latest.weight === current.weight;
-            const unchanged = latest !== null && weightEqual && repsEqual;
-            if (!unchanged) {
-                await conn.query<ResultSetHeader>(`
-                    INSERT INTO variation_history (variation_id, weight, reps, date)
-                    VALUES (?, ?, ?, ?)
-                `, [variationId, current.weight, current.reps ?? null, historyDate]);
-            }
-        });
-    } catch (_) {
-        // history logging is best-effort; don't fail the request
-    }
 }
 
 /**
@@ -254,16 +212,63 @@ export async function restoreVariation(uuid: string, variationId: string): Promi
 }
 
 /**
- * The one variation-edit path for the app and the public API: confirms
- * ownership, applies the fields, and appends a history point when weight or
- * reps changed. Returns false when the variation is not found or not owned.
+ * Records edited weight/reps as a manual point (a history row with no workout); unsent fields keep the
+ * record's values. Nothing is written without a weight, or when the numbers equal the latest point.
+ */
+async function recordEditedNumbers(
+    conn: PoolConnection,
+    variationId: number,
+    weight: number | undefined,
+    reps: number | undefined,
+    date: Date,
+): Promise<void> {
+    const [[current]] = await conn.query<RowDataPacket[]>(
+        'SELECT weight, reps, date, measure_type FROM variations WHERE variation_id = ? FOR UPDATE',
+        [variationId],
+    );
+    const type = current.measure_type as MeasureType;
+    if (type !== 'weight_reps' && type !== 'bodyweight_reps') return;
+    const newWeight = weight ?? current.weight;
+    const newReps = reps ?? current.reps ?? 0;
+    // A history point needs a weight to be plottable.
+    if (newWeight == null) return;
+
+    const { joins, where } = activePoint('h');
+    const [latestRows] = await conn.query<RowDataPacket[]>(`
+        SELECT h.weight, h.reps FROM variation_history h ${joins}
+        WHERE h.variation_id = ? AND ${where}
+        ORDER BY h.date DESC, h.history_id DESC
+        LIMIT 1
+    `, [variationId]);
+    const latest = latestRows[0];
+    // Legacy rows predate reps tracking and have reps NULL, the same "no reps" as 0.
+    if (latest && latest.weight === newWeight && (latest.reps ?? 0) === newReps) return;
+
+    await conn.query(
+        'INSERT INTO variation_history (variation_id, weight, reps, date, measure_type) VALUES (?, ?, ?, ?, ?)',
+        [variationId, newWeight, newReps, date, type],
+    );
+}
+
+/**
+ * The one variation-edit path for the app and the public API. New weight/reps become a manual point
+ * (the variation's numbers cache the record, so they are never written directly) and a measure type
+ * change recalculates. `date` dates that point. False when not found or not owned.
  */
 export async function updateVariation(uuid: string, variationId: string, fields: Record<string, unknown>): Promise<boolean> {
     if (!(await ownsVariation(uuid, variationId))) return false;
-    if (!(await updateVariationFields(variationId, fields))) return false;
-    if ('weight' in fields || 'reps' in fields) {
-        const historyDate = (fields.date as Date | undefined) ?? new Date();
-        await appendHistoryIfChanged(variationId, historyDate);
-    }
-    return true;
+    const { weight, reps, date, ...columns } = fields;
+    const id = Number(variationId);
+    return withTransaction(async (conn) => {
+        if (Object.keys(columns).length > 0) {
+            await conn.query('UPDATE variations SET ? WHERE variation_id = ? AND deleted_at IS NULL', [columns, id]);
+        }
+        if (weight !== undefined || reps !== undefined) {
+            await recordEditedNumbers(conn, id, weight as number | undefined, reps as number | undefined, (date as Date | undefined) ?? new Date());
+        }
+        if (weight !== undefined || reps !== undefined || 'measure_type' in columns) {
+            await recalculateRecord(conn, id);
+        }
+        return true;
+    });
 }

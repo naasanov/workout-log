@@ -3,7 +3,7 @@
 import { RowDataPacket } from 'mysql2';
 import type { PoolConnection } from 'mysql2/promise';
 
-export type SiblingScope = { table: 'sections' | 'movements' | 'variations'; where: string; param: string | number };
+export type SiblingScope = { table: 'sections' | 'movements' | 'variations' | 'splits' | 'workout_exercises'; where: string; param: string | number };
 
 /** Frees `position` among the live siblings in scope. Call before clearing the restored row's deleted_at. */
 export async function makeRoomAt(conn: PoolConnection, scope: SiblingScope, position: number): Promise<void> {

@@ -27,3 +27,4 @@ This repo is public: no secrets, emails, user data or private ops details. Perso
 - [Changelog on merge](changelog-on-merge.md) — ship the changelog entry with user-visible work, unasked
 - [Impactful tech debt](tech-debt-should-be-impactful.md) — tech-debt picks must prevent real future problems
 - [Assistant proposal confirm paths](assistant-proposal-confirm-paths.md) — food proposals confirm via EntryEditor, not MutationProposalCard
+- [Workout record cache](workout-record-cache.md) — variation numbers are a cache of the best point; change points, then recalculate

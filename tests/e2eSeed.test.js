@@ -29,6 +29,16 @@ test('seedE2e builds the owner-shaped dataset and an empty user', async (t) => {
     assert.equal(await count('SELECT COUNT(*) n FROM movements'), SEED_COUNTS.movements);
     assert.equal(await count('SELECT COUNT(*) n FROM variations'), SEED_COUNTS.variations);
     assert.ok((await count('SELECT COUNT(*) n FROM variation_history')) > SEED_COUNTS.variations);
+    // The cached record on every variation is its heaviest history point, and the baseline is no PR.
+    assert.equal(await count(
+      `SELECT COUNT(*) n FROM variations v JOIN variation_history h ON h.history_id = v.record_history_id
+       WHERE h.variation_id = v.variation_id AND h.weight = v.weight AND h.reps = v.reps
+         AND h.weight = (SELECT MAX(weight) FROM variation_history WHERE variation_id = v.variation_id)`,
+    ), SEED_COUNTS.variations);
+    assert.equal(await count(
+      `SELECT COUNT(*) n FROM variation_history h WHERE h.was_pr = 0
+         AND h.history_id <> (SELECT MIN(history_id) FROM variation_history WHERE variation_id = h.variation_id)`,
+    ), 0);
     assert.equal(await count('SELECT COUNT(*) n FROM body_weight'), SEED_COUNTS.weighIns);
     assert.equal(await count('SELECT COUNT(*) n FROM custom_foods'), SEED_COUNTS.customFoods);
     assert.equal(await count('SELECT COUNT(*) n FROM conversations'), SEED_COUNTS.conversations);

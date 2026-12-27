@@ -40,7 +40,7 @@ export async function getVariation(userUuid: string, id: string) {
 /**
  * Null means variationId isn't owned by userUuid. An empty array is still a
  * valid result: a variation that was never PATCHed has zero variation_history
- * rows (see appendHistoryIfChanged in services/workouts/variations.ts), which
+ * rows (see recordEditedNumbers in services/workouts/variations.ts), which
  * means "never edited", not "never trained" -- the tool layer surfaces that
  * distinction in its output rather than this adapter.
  */

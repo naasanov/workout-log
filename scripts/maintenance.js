@@ -105,11 +105,40 @@ async function failStaleAssistantRuns(pool, now) {
 
 /**
  * Hard-deletes muscle groups, exercises and variations soft-deleted more than 30 days ago; their
- * children cascade through the foreign keys, so a row deleted with its parent goes with it.
+ * children cascade through the foreign keys, so a row deleted with its parent goes with it. Manual
+ * history points go first (workout sets are detached instead and keep their exercise's names).
  */
 async function purgeSoftDeletedWorkouts(pool, now) {
   const cutoff = cutoffParam(now);
   const out = {};
+  // Hard-deleting a variation detaches its workout sets (variation_id becomes NULL; the workout
+  // exercise keeps the names) but would leave its manual points ownerless, so those go first. The
+  // variation, its exercise or its muscle group may be the expired row.
+  const [manual] = await pool.query(
+    `DELETE h FROM variation_history h
+     JOIN variations v ON v.variation_id = h.variation_id
+     JOIN movements m ON m.movement_id = v.movement_id
+     JOIN sections s ON s.section_id = m.section_id
+     WHERE h.workout_id IS NULL
+       AND (v.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)
+         OR m.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)
+         OR s.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY))`,
+    [cutoff, SOFT_DELETE_RETENTION_DAYS, cutoff, SOFT_DELETE_RETENTION_DAYS, cutoff, SOFT_DELETE_RETENTION_DAYS],
+  );
+  out.manualPoints = manual.affectedRows;
+  // Workout exercises keep the names of a variation that is about to go; refresh them first so they
+  // carry its latest names (workout writes refresh them too, but a rename alone does not).
+  await pool.query(
+    `UPDATE workout_exercises we
+     JOIN variations v ON v.variation_id = we.variation_id
+     JOIN movements m ON m.movement_id = v.movement_id
+     JOIN sections s ON s.section_id = m.section_id
+     SET we.variation_label = v.label, we.movement_label = m.label, we.section_label = s.label
+     WHERE v.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)
+        OR m.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)
+        OR s.deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)`,
+    [cutoff, SOFT_DELETE_RETENTION_DAYS, cutoff, SOFT_DELETE_RETENTION_DAYS, cutoff, SOFT_DELETE_RETENTION_DAYS],
+  );
   for (const [key, table] of [['sections', 'sections'], ['movements', 'movements'], ['variations', 'variations']]) {
     const [result] = await pool.query(
       `DELETE FROM ${table} WHERE deleted_at IS NOT NULL AND deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)`,
@@ -117,7 +146,23 @@ async function purgeSoftDeletedWorkouts(pool, now) {
     );
     out[key] = result.affectedRows;
   }
-  console.log(`[maintenance] soft-deleted workouts: purged ${out.sections} muscle groups, ${out.movements} exercises, ${out.variations} variations`);
+  // Soft-deleted workout sessions: sets and exercise cards go with their workout; a set or card deleted
+  // on its own goes after the same window, and splits too.
+  for (const [key, table, idCol] of [
+    ['workouts', 'workouts', 'workout_id'],
+    ['workoutExercises', 'workout_exercises', 'workout_exercise_id'],
+    ['sets', 'variation_history', 'history_id'],
+    ['splits', 'splits', 'split_id'],
+  ]) {
+    const [result] = await pool.query(
+      `DELETE FROM ${table} WHERE ${idCol} IN (
+         SELECT id FROM (SELECT ${idCol} AS id FROM ${table} WHERE deleted_at IS NOT NULL AND deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)) expired
+       )`,
+      [cutoff, SOFT_DELETE_RETENTION_DAYS],
+    );
+    out[key] = result.affectedRows;
+  }
+  console.log(`[maintenance] soft-deleted workouts: purged ${out.sections} muscle groups, ${out.movements} exercises, ${out.variations} variations, ${out.manualPoints} manual points, ${out.workouts} workouts, ${out.sets} sets, ${out.splits} splits`);
   return out;
 }
 
@@ -134,6 +179,29 @@ async function purgeOldApiRequestIds(pool, now) {
   return { apiRequestIds: result.affectedRows };
 }
 
+// A workout left running this long is finished automatically (services/workouts/sessions.ts applies
+// the same rule lazily on reads and starts; this covers users who never open the app again).
+const AUTO_FINISH_HOURS = 6;
+
+/** Finishes running workouts that started over 6 hours ago, ending them at their last set (or start). */
+async function autoFinishForgottenWorkouts(pool, now) {
+  const at = cutoffParam(now);
+  const [result] = await pool.query(
+    `UPDATE workouts w
+     SET w.ended_at = GREATEST(w.started_at, COALESCE((
+           SELECT MAX(h.date) FROM variation_history h
+           JOIN workout_exercises we ON we.workout_exercise_id = h.workout_exercise_id
+           WHERE h.workout_id = w.workout_id AND h.deleted_at IS NULL AND we.deleted_at IS NULL
+         ), w.started_at)),
+         w.auto_finished_at = COALESCE(?, NOW())
+     WHERE w.ended_at IS NULL AND w.deleted_at IS NULL
+       AND w.started_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? HOUR)`,
+    [at, at, AUTO_FINISH_HOURS],
+  );
+  console.log(`[maintenance] workouts: auto-finished ${result.affectedRows} forgotten running workouts`);
+  return { workouts: result.affectedRows };
+}
+
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
@@ -143,6 +211,7 @@ const JOBS = [
   ['redactChatImages', redactChatImages],
   ['failStaleAssistantRuns', failStaleAssistantRuns],
   ['purgeSoftDeletedWorkouts', purgeSoftDeletedWorkouts],
+  ['autoFinishForgottenWorkouts', autoFinishForgottenWorkouts],
   ['purgeOldApiRequestIds', purgeOldApiRequestIds],
 ];
 
@@ -181,4 +250,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, purgeOldApiRequestIds, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, autoFinishForgottenWorkouts, purgeOldApiRequestIds, runAll, JOBS };

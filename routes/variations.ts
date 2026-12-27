@@ -61,7 +61,7 @@ router.post('/:movementId', async (req, res): Promise<any> => {
     }
     if (!validateVariation(req.body, res)) return;
     req.body.date = req.body.date && new Date(parseISO(req.body.date));
-    const { label, weight, reps, date } = req.body;
+    const { label, weight, reps, date, measure_type } = req.body;
 
     const { uuid }: User = res.locals.user;
     try {
@@ -74,7 +74,7 @@ router.post('/:movementId', async (req, res): Promise<any> => {
 
     let variationId: number;
     try {
-        variationId = await store.createVariation(movementId, label, weight, reps, date ?? new Date());
+        variationId = await store.createVariation(movementId, label, weight, reps, date ?? new Date(), measure_type);
     }
     catch (error) {
         return handleSqlError(error, res, {
@@ -225,7 +225,7 @@ router.patch('/:variationId', async (req, res): Promise<any> => {
     const variationId: string = req.params.variationId;
     if (!validateId(variationId, res)) return;
 
-    const allowedFields = ['label', 'weight', 'reps', 'date', 'notes'];
+    const allowedFields = ['label', 'weight', 'reps', 'date', 'notes', 'measure_type'];
     const invalidFields = Object.keys(req.body).filter(key => !allowedFields.includes(key));
     if (invalidFields.length > 0) {
         return res.status(400).json({

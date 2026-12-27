@@ -189,6 +189,7 @@ test('maintenance jobs', async (t) => {
       ['redactChatImages', true],
       ['failStaleAssistantRuns', true],
       ['purgeSoftDeletedWorkouts', true],
+      ['autoFinishForgottenWorkouts', true],
       ['purgeOldApiRequestIds', true],
     ]);
     assert.equal(outcomes[0].error.message, 'boom');

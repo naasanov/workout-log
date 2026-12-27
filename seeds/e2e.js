@@ -125,7 +125,18 @@ async function seedWorkouts(conn, rand, today) {
         for (let h = 1; h <= sessions; h++) {
           history.push([variation.insertId, base + (sessions - h) * 5, reps, `${utcDay(today, latestAgo + h * 7)} 18:00:00`]);
         }
-        await conn.query('INSERT INTO variation_history (variation_id, weight, reps, date) VALUES ?', [history]);
+        // Oldest first. The current record is the newest and heaviest point, so the cached record matches
+        // what the history computes, and every point but the oldest (the baseline) beats all earlier ones.
+        history.reverse();
+        history.push([variation.insertId, base + sessions * 5, reps, `${utcDay(today, latestAgo)} 18:00:00`]);
+        const [inserted] = await conn.query(
+          'INSERT INTO variation_history (variation_id, weight, reps, date, was_pr) VALUES ?',
+          [history.map((row, i) => [...row, i === 0 ? 0 : 1])],
+        );
+        await conn.query('UPDATE variations SET record_history_id = ? WHERE variation_id = ?', [
+          inserted.insertId + history.length - 1,
+          variation.insertId,
+        ]);
         variationCount++;
       }
       movementIndex++;
