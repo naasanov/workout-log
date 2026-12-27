@@ -23,9 +23,9 @@ export type ChartColors = {
 };
 
 const light = {
-  calories: '#1B5E43',
+  calories: '#15803D',
   caloriesOver: '#C2621B',
-  caloriesMuted: '#8FB5A2',
+  caloriesMuted: '#A7D7B5',
   protein: '#3563C9',
   carbs: '#B8770B',
   fat: '#B83A72',
@@ -35,14 +35,14 @@ const light = {
   lift: '#1E3F9C',
   oneRepMax: '#7A3FC4',
   pr: '#C2621B',
-  goal: '#455A50',
-  goalReached: '#2B7A4B',
+  goal: '#52525B',
+  goalReached: '#15803D',
 };
 
 const dark = {
-  calories: '#5CC08F',
+  calories: '#22C55E',
   caloriesOver: '#F0A35C',
-  caloriesMuted: '#3E6B58',
+  caloriesMuted: '#2F5C3E',
   protein: '#7BA0F5',
   carbs: '#E8B552',
   fat: '#F08DB4',
@@ -52,8 +52,8 @@ const dark = {
   lift: '#9DB8FF',
   oneRepMax: '#C6A3F5',
   pr: '#F0A35C',
-  goal: '#A9BCB2',
-  goalReached: '#6FD49A',
+  goal: '#B4B4BC',
+  goalReached: '#4ADE80',
 };
 
 /** Series colors per scheme, with grid and axis text drawn from the app palette. */

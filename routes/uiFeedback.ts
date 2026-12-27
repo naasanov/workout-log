@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticateToken } from './auth';
@@ -40,8 +42,17 @@ function inline(value: string): string {
   return value.replace(/`/g, "'").replace(/[\r\n]/g, ' ');
 }
 
+// Heroku exposes SOURCE_VERSION only while building, so heroku-postbuild writes it beside the compiled server.
+function builtCommit(): string {
+  try {
+    return readFileSync(path.join(__dirname, '..', 'build-commit.txt'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
 function currentBuild(): string {
-  const raw = process.env.HEROKU_BUILD_COMMIT || process.env.HEROKU_SLUG_COMMIT || process.env.SOURCE_VERSION;
+  const raw = process.env.HEROKU_BUILD_COMMIT || process.env.HEROKU_SLUG_COMMIT || process.env.SOURCE_VERSION || builtCommit();
   return raw ? raw.slice(0, 12) : 'unknown';
 }
 

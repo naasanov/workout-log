@@ -5,7 +5,7 @@ const SHOTS = '/tmp/peak-showcase-shots/domain';
 mkdirSync(SHOTS, { recursive: true });
 
 const SECTIONS = ['set-cards', 'nutrient-rows', 'tray-bar', 'proposal-cards', 'home-widgets', 'pills', 'bottom-stacking'];
-const BACKGROUND = { light: 'rgb(243, 247, 244)', dark: 'rgb(12, 19, 16)' };
+const BACKGROUND = { light: 'rgb(244, 244, 245)', dark: 'rgb(14, 14, 16)' };
 
 async function open(page: Page, scheme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme: scheme });

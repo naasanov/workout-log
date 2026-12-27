@@ -58,7 +58,7 @@ export function SuggestedPinCard({ food, reason, onPin, onDismiss, testID }: { f
     </Pressable>
   );
   return (
-    <View testID={testID} style={{ padding: 12, gap: 10, borderRadius: radii.md, backgroundColor: colors.primaryContainer }}>
+    <View testID={testID} style={{ padding: 12, gap: 10, borderRadius: radii.md, backgroundColor: colors.surfaceMuted }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Icon name="sparkles" size={16} color="onPrimaryContainer" />
         <Text variant="caption" numberOfLines={1} style={{ flex: 1, color: colors.onPrimaryContainer }}>
