@@ -4,6 +4,7 @@
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { parseISO } from 'date-fns';
 import pool from '../../database';
+import withTransaction from '../../utils/withTransaction';
 
 /** A single body-weight log entry as stored in the `body_weight` table. */
 export type BodyWeightEntry = {
@@ -145,9 +146,7 @@ export async function replaceEntriesInRange(
   weight: number,
   date: Date,
 ): Promise<{ id: number; replaced: number }> {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
+  return withTransaction(async (conn) => {
     const [del] = await conn.query<ResultSetHeader>(
       `DELETE FROM body_weight WHERE user_uuid = UUID_TO_BIN(?) AND date >= ? AND date < ?`,
       [userUuid, start, end],
@@ -156,12 +155,6 @@ export async function replaceEntriesInRange(
       `INSERT INTO body_weight (user_uuid, weight, date) VALUES (UUID_TO_BIN(?), ?, ?)`,
       [userUuid, weight, date],
     );
-    await conn.commit();
     return { id: ins.insertId, replaced: del.affectedRows };
-  } catch (error) {
-    await conn.rollback();
-    throw error;
-  } finally {
-    conn.release();
-  }
+  });
 }
