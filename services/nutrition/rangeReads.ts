@@ -40,7 +40,7 @@ export async function dailyTotals(userUuid: string, from: string, to: string): P
                 COALESCE(SUM(fiber_g), 0) AS fiber_g, COALESCE(SUM(sugar_g), 0) AS sugar_g,
                 COALESCE(SUM(sodium_mg), 0) AS sodium_mg, COUNT(*) AS entry_count
          FROM food_entries
-         WHERE user_uuid = UUID_TO_BIN(?) AND date >= ? AND date <= ?
+         WHERE user_uuid = UUID_TO_BIN(?) AND deleted_at IS NULL AND date >= ? AND date <= ?
          GROUP BY date`,
         [userUuid, from, to],
     );

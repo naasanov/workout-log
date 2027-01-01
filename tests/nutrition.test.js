@@ -392,7 +392,7 @@ test('nutrition routes + store', async (t) => {
     const user = await createUser();
     const { status, body } = await get(baseUrl, user, '/goals');
     assert.equal(status, 200);
-    assert.deepEqual(body.data, { calories: null, protein_g: null, carbs_g: null, fat_g: null, fiber_g: null });
+    assert.deepEqual(body.data, { calories: null, protein_g: null, carbs_g: null, fat_g: null, fiber_g: null, sugar_g: null, sodium_mg: null });
   });
 
   await t.test('PUT /goals stores and GET /goals reflects the same values', async () => {
@@ -400,10 +400,10 @@ test('nutrition routes + store', async (t) => {
     const goals = { calories: 2000, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 };
     const { status, body } = await put(baseUrl, user, '/goals', goals);
     assert.equal(status, 200);
-    assert.deepEqual(body.data, goals);
+    assert.deepEqual(body.data, { ...goals, sugar_g: null, sodium_mg: null });
 
     const { body: fetched } = await get(baseUrl, user, '/goals');
-    assert.deepEqual(fetched.data, goals);
+    assert.deepEqual(fetched.data, { ...goals, sugar_g: null, sodium_mg: null });
   });
 
   await t.test('PUT /goals merges: an absent field leaves the stored value unchanged', async () => {
@@ -411,10 +411,10 @@ test('nutrition routes + store', async (t) => {
     await put(baseUrl, user, '/goals', { calories: 2000, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
     const { status, body } = await put(baseUrl, user, '/goals', { calories: 1800 });
     assert.equal(status, 200);
-    assert.deepEqual(body.data, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(body.data, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
 
     const { body: fetched } = await get(baseUrl, user, '/goals');
-    assert.deepEqual(fetched.data, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(fetched.data, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
   });
 
   await t.test('PUT /goals clears a field when it is explicitly set to null', async () => {
@@ -422,10 +422,10 @@ test('nutrition routes + store', async (t) => {
     await put(baseUrl, user, '/goals', { calories: 2000, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
     const { status, body } = await put(baseUrl, user, '/goals', { protein_g: null });
     assert.equal(status, 200);
-    assert.deepEqual(body.data, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(body.data, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
 
     const { body: fetched } = await get(baseUrl, user, '/goals');
-    assert.deepEqual(fetched.data, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(fetched.data, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
   });
 
   // ---- Custom Foods ----

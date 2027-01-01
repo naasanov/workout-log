@@ -101,7 +101,7 @@ test('api one-shot food entry', async (t) => {
     assert.equal((sent.match(/image\/jpeg|data:image\/jpeg/g) ?? []).length >= 3, true);
     const [[msg]] = await pool.query(
       "SELECT parts FROM chat_messages WHERE conversation_id = ? AND role = 'user'", [many.body.data.conversationId]);
-    assert.equal(JSON.parse(msg.parts).filter((p) => p.type === 'file').length, 3);
+    assert.equal(JSON.parse(msg.parts).filter((p) => p.type === 'data-imageExpired').length, 3);
 
     setFakeLlmScript([PROPOSE, { text: 'Logged.' }]);
     const one = await req(baseUrl, 'POST', '/nutrition/entry', { apiKey, body: { prompt: 'lunch', image: PHOTO } });
@@ -109,7 +109,7 @@ test('api one-shot food entry', async (t) => {
     await ended(one.body.data.runId);
     const [[msg1]] = await pool.query(
       "SELECT parts FROM chat_messages WHERE conversation_id = ? AND role = 'user'", [one.body.data.conversationId]);
-    assert.equal(JSON.parse(msg1.parts).filter((p) => p.type === 'file').length, 1);
+    assert.equal(JSON.parse(msg1.parts).filter((p) => p.type === 'data-imageExpired').length, 1);
     assert.equal((await entries(user)).length, 2);
   });
 
@@ -144,6 +144,9 @@ test('api one-shot food entry', async (t) => {
     const user = await db.createTestUser();
     const apiKey = await keyFor(user);
     const [ins] = await pool.query('INSERT INTO conversations (user_uuid) VALUES (UUID_TO_BIN(?))', [user.uuid]);
+    await pool.query(
+      `INSERT INTO chat_messages (user_uuid, conversation_id, message_id, role, parts)
+       VALUES (UUID_TO_BIN(?), ?, 'm1', 'user', '[{"type":"text","text":"hi"}]')`, [user.uuid, ins.insertId]);
     setFakeLlmScript([PROPOSE, { text: 'Logged.' }]);
     const r = await req(baseUrl, 'POST', '/nutrition/entry', { apiKey, body: { prompt: 'a chicken bowl for lunch' } });
     await ended(r.body.data.runId);
@@ -153,7 +156,7 @@ test('api one-shot food entry', async (t) => {
     const shortcut = list.data.find((c) => c.id === r.body.data.conversationId);
     assert.equal(shortcut.source, 'shortcut');
     assert.equal(shortcut.active, false);
-    assert.equal(shortcut.title, 'a chicken bowl for lunch');
+    assert.equal(shortcut.title, 'Logged lunch · 250 kcal');
     const mine = list.data.find((c) => c.id === ins.insertId);
     assert.equal(mine.active, true);
     assert.equal(mine.source, 'chat');

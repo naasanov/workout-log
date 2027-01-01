@@ -53,7 +53,7 @@ export async function getToolUsage(from: string, to: string, userUuid?: string):
   const [foodRows] = await pool.query<RowDataPacket[]>(
     `SELECT BIN_TO_UUID(f.user_uuid) AS userUuid, DATE_FORMAT(f.date, '%Y-%m-%d') AS day
      FROM food_entries f JOIN users u ON u.user_uuid = f.user_uuid
-     WHERE f.date >= ? AND f.date <= ? ${fc.sql} ${skipExcluded}
+     WHERE f.deleted_at IS NULL AND f.date >= ? AND f.date <= ? ${fc.sql} ${skipExcluded}
      GROUP BY f.user_uuid, f.date`,
     [from, to, ...fc.params],
   );

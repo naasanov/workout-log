@@ -2,15 +2,21 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { UI_MESSAGE_STREAM_HEADERS } from 'ai';
 import { authenticateToken } from './auth';
-import { validateId } from '../utils/validation';
 import handleSqlError from '../utils/handleSqlError';
 import { User } from '../types';
+import { RowDataPacket } from 'mysql2';
+import pool from '../database';
 import { streamChat, resolveAgentModel } from '../services/agent';
 import { featureForRun } from '../services/nutrition/usage';
 import {
-  startRun, subscribe, cancelRun, getActiveRun, getRunSummary, getOwnedRunStatus, RunConflictError,
+  startRun, subscribe, cancelRun, getActiveRun, getRunSummary, getOwnedRunStatus, getLatestRun, RunConflictError,
 } from '../services/agent/runs';
-import { parseParams, parseQuery } from '../utils/validate';
+import { overlayStoredHistory } from '../services/agent/history';
+import { unresolvedProposals, EXPIRED_LABEL } from '../services/conversations/archive';
+import {
+  startBackgroundFood, getQuickAdd, loggedEntries, undoQuickAdd, IMAGE_DATA_URL, MAX_ENTRY_IMAGES,
+} from '../services/apiV1/shortcutFood';
+import { parseBody, parseParams, parseQuery } from '../utils/validate';
 import * as store from '../services/conversations/store';
 
 const router = Router();
@@ -31,32 +37,6 @@ const MAX_CONFIRMED_RESULTS_IN_PROMPT = 20;
 // before acting on it, and reports 404 rather than 403 on a mismatch so ids
 // stay unenumerable -- matching the convention in routes/movements.ts and
 // routes/variations.ts.
-
-/**
- * Describes where in the app the user is chatting from. `tab` and
- * `focusedResource` let the agent resolve vague references ("this exercise",
- * "today") without the user naming what they mean.
- */
-interface ChatContext {
-  tab?: string;
-  selectedDate?: string;
-  focusedResource?: { type: string; id: string | number };
-}
-
-function isValidChatContext(context: unknown): context is ChatContext {
-  if (context === undefined) return true;
-  if (typeof context !== 'object' || context === null || Array.isArray(context)) return false;
-  const c = context as Record<string, unknown>;
-  if (c.tab !== undefined && typeof c.tab !== 'string') return false;
-  if (c.selectedDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(c.selectedDate))) return false;
-  if (c.focusedResource !== undefined) {
-    const fr = c.focusedResource as Record<string, unknown> | null;
-    if (typeof fr !== 'object' || fr === null) return false;
-    if (typeof fr.type !== 'string') return false;
-    if (typeof fr.id !== 'string' && typeof fr.id !== 'number') return false;
-  }
-  return true;
-}
 
 // Matches the client's local date param on GET /active (#354). Same bare-date
 // shape isValidChatContext and routes/admin.ts already validate against.
@@ -125,6 +105,8 @@ export async function resolveActiveConversationId(
   return active.id;
 }
 
+const idParamsSchema = z.object({ id: z.coerce.number().int().positive() });
+
 /** Fetch a conversation the caller owns, or send 404 and return null. */
 async function requireOwnedConversation(userUuid: string, conversationId: number, res: import('express').Response) {
   const found = await store.getConversation(userUuid, conversationId);
@@ -150,11 +132,15 @@ router.get('/active', async (req, res): Promise<any> => {
   }
 });
 
-// GET /conversations — list the caller's conversations, most recently updated first.
+const listQuerySchema = z.object({ q: z.string().trim().max(200).optional() });
+const renameSchema = z.object({ title: z.string().trim().min(1).max(120) });
+
+// GET /conversations?q= -- Chat History: non-empty chats, newest first, optionally searched.
 router.get('/conversations', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
+  const { q } = parseQuery(listQuerySchema, req);
   try {
-    const data = await store.listConversations(uuid);
+    const data = await store.listHistory(uuid, q || undefined);
     return res.status(200).json({
       data,
       expiry_days: store.ARCHIVE_EXPIRY_DAYS,
@@ -165,11 +151,11 @@ router.get('/conversations', async (req, res): Promise<any> => {
   }
 });
 
-// POST /conversations — start a new chat, archiving the current active one.
+// POST /conversations — start a new chat, archiving the current active one unless it is empty.
 router.post('/conversations', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
   try {
-    const id = await store.createConversation(uuid);
+    const id = await store.startNewConversation(uuid);
     const data = await store.getConversation(uuid, id);
     return res.status(201).json({ data, message: 'New conversation started' });
   } catch (error) {
@@ -177,163 +163,215 @@ router.post('/conversations', async (req, res): Promise<any> => {
   }
 });
 
-// GET /conversations/:id — one conversation with its messages.
-router.get('/conversations/:id', async (req, res): Promise<any> => {
+/** Answers with the conversation after running `change` on it, or 404 when it is not the caller's. */
+async function changeConversation(
+  req: import('express').Request,
+  res: import('express').Response,
+  message: (id: number) => string,
+  change: (uuid: string, id: number) => Promise<void>,
+): Promise<any> {
   const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
-
+  const { id } = parseParams(idParamsSchema, req);
   try {
-    const found = await requireOwnedConversation(uuid, id, res);
-    if (!found) return;
-    return res.status(200).json({ data: found, message: `Successfully retrieved conversation ${id}` });
+    if (!(await requireOwnedConversation(uuid, id, res))) return;
+    await change(uuid, id);
+    const data = await store.getConversation(uuid, id);
+    return res.status(200).json({ data, message: message(id) });
   } catch (error) {
     return handleSqlError(error, res);
   }
+}
+
+// GET /conversations/:id — one conversation with its messages.
+router.get('/conversations/:id', (req, res) =>
+  changeConversation(req, res, (id) => `Successfully retrieved conversation ${id}`, async () => {}));
+
+// PATCH /conversations/:id -- rename; a renamed chat is never re-titled.
+router.patch('/conversations/:id', (req, res) => {
+  const { title } = parseBody(renameSchema, req);
+  return changeConversation(req, res, (id) => `Conversation ${id} renamed`,
+    (uuid, id) => store.renameConversation(uuid, id, title));
 });
 
 // POST /conversations/:id/archive — archive a conversation the caller owns.
-router.post('/conversations/:id/archive', async (req, res): Promise<any> => {
-  const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
-
-  try {
-    if (!(await requireOwnedConversation(uuid, id, res))) return;
-    await store.archiveConversation(uuid, id);
-    const data = await store.getConversation(uuid, id);
-    return res.status(200).json({ data, message: `Conversation ${id} archived` });
-  } catch (error) {
-    return handleSqlError(error, res);
-  }
-});
+router.post('/conversations/:id/archive', (req, res) =>
+  changeConversation(req, res, (id) => `Conversation ${id} archived`, store.archiveConversation));
 
 // POST /conversations/:id/continue — make an archived conversation active again.
-router.post('/conversations/:id/continue', async (req, res): Promise<any> => {
-  const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
+router.post('/conversations/:id/continue', (req, res) =>
+  changeConversation(req, res, (id) => `Conversation ${id} is active again`, store.continueConversation));
 
-  try {
-    if (!(await requireOwnedConversation(uuid, id, res))) return;
-    await store.continueConversation(uuid, id);
-    const data = await store.getConversation(uuid, id);
-    return res.status(200).json({ data, message: `Conversation ${id} is active again` });
-  } catch (error) {
-    return handleSqlError(error, res);
-  }
-});
-
-// DELETE /conversations/:id — permanently delete a conversation, its messages, and its resolutions.
+// DELETE /conversations/:id -- hidden at once, purged by maintenance a day later.
 router.delete('/conversations/:id', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
-
+  const { id } = parseParams(idParamsSchema, req);
   try {
     if (!(await requireOwnedConversation(uuid, id, res))) return;
-    await store.deleteConversation(uuid, id);
+    const run = getActiveRun(id);
+    if (run?.status === 'running') await cancelRun(run.id);
+    await store.softDeleteConversation(uuid, id);
     return res.status(200).json({ message: `Conversation ${id} deleted` });
   } catch (error) {
     return handleSqlError(error, res);
   }
 });
 
-// GET /conversations/:id/resolutions — proposal accept/deny state for a conversation.
+// POST /conversations/:id/restore -- undoes the delete.
+router.post('/conversations/:id/restore', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { id } = parseParams(idParamsSchema, req);
+  try {
+    if (!(await store.restoreConversation(uuid, id))) {
+      return res.status(404).json({ message: `Conversation ${id} not found` });
+    }
+    const data = await store.getConversation(uuid, id);
+    return res.status(200).json({ data, message: `Conversation ${id} restored` });
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
+});
+
+// GET /conversations/:id/resolutions -- proposal state. Unacted proposals of an archived chat read as expired.
 router.get('/conversations/:id/resolutions', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
-
+  const { id } = parseParams(idParamsSchema, req);
   try {
-    if (!(await requireOwnedConversation(uuid, id, res))) return;
+    const found = await requireOwnedConversation(uuid, id, res);
+    if (!found) return;
     const data = await store.getResolutions(id);
+    if (!found.conversation.active && found.conversation.kind === 'chat') {
+      const resolved = new Set(data.map((r) => r.tool_call_id));
+      for (const { toolCallId, kind } of unresolvedProposals(found.messages, resolved)) {
+        data.push({ tool_call_id: toolCallId, kind, status: 'expired', display_name: EXPIRED_LABEL, result: null });
+      }
+    }
     return res.status(200).json({ data, message: `Found ${data.length} resolution(s)` });
   } catch (error) {
     return handleSqlError(error, res);
   }
 });
 
-// POST /conversations/:id/resolutions — record a proposal's accept/deny state.
+const resolutionSchema = z.object({
+  toolCallId: z.string().min(1).max(64),
+  kind: z.string({ error: 'kind must be a non-empty string of at most 32 characters' })
+    .min(1, 'kind must be a non-empty string of at most 32 characters')
+    .max(32, 'kind must be a non-empty string of at most 32 characters'),
+  status: z.enum(['confirmed', 'denied', 'dismissed', 'replaced']),
+  displayName: z.string().nullable().optional(),
+  // Structured outcome of the confirmed write, echoed into later prompts.
+  result: z.unknown().refine(
+    (v) => v === undefined || v === null || JSON.stringify(v).length <= RESULT_JSON_MAX_LENGTH,
+    `result must serialize to at most ${RESULT_JSON_MAX_LENGTH} characters`,
+  ).optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
+});
+
+// POST /conversations/:id/resolutions -- record what the user did with a proposal.
 router.post('/conversations/:id/resolutions', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
-  if (!validateId(req.params.id, res)) return;
-  const id = Number(req.params.id);
-
-  const { toolCallId, kind, status, displayName, result } = req.body as {
-    toolCallId?: unknown;
-    kind?: unknown;
-    status?: unknown;
-    displayName?: unknown;
-    // Structured outcome of the confirmed write (e.g. { id }, or an array of
-    // those for a batch) -- see store.ts's ProposalResolutionRow doc comment.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result?: any;
-  };
-  if (typeof toolCallId !== 'string' || toolCallId.length === 0 || toolCallId.length > 64) {
-    return res.status(400).json({ message: 'toolCallId must be a non-empty string of at most 64 characters' });
-  }
-  // kind is a free-form resource tag (entry, custom_food, body_weight_entry.delete,
-  // ...) -- see migrations/024_generalize_proposal_kind.sql and store.ts's
-  // ProposalResolutionRow -- so only its shape/length is validated here.
-  if (typeof kind !== 'string' || kind.length === 0 || kind.length > 32) {
-    return res.status(400).json({ message: 'kind must be a non-empty string of at most 32 characters' });
-  }
-  if (status !== 'confirmed' && status !== 'denied') {
-    return res.status(400).json({ message: 'status must be "confirmed" or "denied"' });
-  }
-  if (displayName !== undefined && displayName !== null && typeof displayName !== 'string') {
-    return res.status(400).json({ message: 'displayName must be a string or null' });
-  }
-  if (result !== undefined && result !== null && JSON.stringify(result).length > RESULT_JSON_MAX_LENGTH) {
-    return res.status(400).json({ message: `result must serialize to at most ${RESULT_JSON_MAX_LENGTH} characters` });
-  }
-
+  const { id } = parseParams(idParamsSchema, req);
+  const { toolCallId, kind, status, displayName, result, note } = parseBody(resolutionSchema, req);
   try {
-    if (!(await requireOwnedConversation(uuid, id, res))) return;
-    await store.saveResolution(uuid, id, toolCallId, kind, status, (displayName as string | null) ?? null, result ?? null);
+    const found = await requireOwnedConversation(uuid, id, res);
+    if (!found) return;
+    const current = await store.getResolutionStatus(id, toolCallId);
+    if (current === 'expired' || (current === null && !found.conversation.active)) {
+      return res.status(409).json({ message: 'This proposal expired when the chat was archived' });
+    }
+    await store.saveResolution(uuid, id, toolCallId, kind, status, displayName?.slice(0, 255) ?? null, result ?? null, note || null);
     return res.status(204).send();
   } catch (error) {
     return handleSqlError(error, res);
   }
 });
 
-// POST / — the global AI agent chat endpoint (streams a UI message stream).
-// Unlike the nutrition-only chat, the thread is identified by the caller's
-// active conversation rather than a calendar date; a `context` object tells
-// the agent what tab/date/resource the user is currently looking at.
-router.post('/', async (req, res): Promise<any> => {
+const contextSchema = z.object({
+  tab: z.string().optional(),
+  selectedDate: z.string().regex(BARE_DATE).optional(),
+  focusedResource: z.object({ type: z.string(), id: z.union([z.string(), z.number()]) }).optional(),
+});
+
+// Where in the app the user is chatting from, so vague references ("this exercise", "today") resolve.
+const turnShape = {
+  context: contextSchema.optional(),
+  effort: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
+  today: z.string().regex(BARE_DATE, 'must be a YYYY-MM-DD date string').optional(),
+  localTime: z.string().regex(LOCAL_TIME, 'must be an HH:mm 24-hour time string').optional(),
+  /** The screen the chat was opened from; falls back to context.tab. */
+  screen: z.unknown().optional(),
+};
+const chatSchema = z.object({
+  ...turnShape,
+  messages: z.array(z.any(), { error: 'messages must be an array' }),
+  deniedProposalCount: z.number().optional(),
+});
+const retrySchema = z.object(turnShape);
+
+/** Starts a chat reply over `history` and streams it to the response. */
+async function startChatRun(
+  res: import('express').Response,
+  conversationId: number,
+  history: unknown[],
+  turn: z.output<typeof retrySchema> & { deniedProposalCount?: number },
+): Promise<void> {
   const { uuid }: User = res.locals.user;
-  const { messages, context, effort, deniedProposalCount, today, localTime, screen } = req.body as {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    messages: any[];
-    context?: ChatContext;
-    effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high';
-    deniedProposalCount?: number;
-    today?: unknown;
-    localTime?: unknown;
-    /** The screen the chat was opened from; falls back to context.tab. */
-    screen?: unknown;
-  };
-
-  if (!Array.isArray(messages)) {
-    return res.status(400).json({ message: 'messages must be an array' });
-  }
-  if (!isValidChatContext(context)) {
-    return res.status(400).json({ message: 'context must describe { tab?, selectedDate?, focusedResource? }' });
-  }
-  if (today !== undefined && (typeof today !== 'string' || !BARE_DATE.test(today))) {
-    return res.status(400).json({ message: 'today must be a YYYY-MM-DD date string' });
-  }
-
-  if (localTime !== undefined && (typeof localTime !== 'string' || !LOCAL_TIME.test(localTime))) {
-    return res.status(400).json({ message: 'localTime must be an HH:mm 24-hour time string' });
-  }
-
+  const { context, effort, deniedProposalCount, today, localTime, screen } = turn;
   // The client's local date, with the server's UTC date as a fallback (wrong in
   // US evenings). `selectedDate` is the day being viewed and defaults to today.
-  const resolvedToday = typeof today === 'string' && BARE_DATE.test(today) ? today : new Date().toISOString().slice(0, 10);
-  const selectedDate = context?.selectedDate ?? resolvedToday;
+  const resolvedToday = today ?? new Date().toISOString().slice(0, 10);
+
+  // Confirmed resolutions with a result are fetched server-side so they survive a reload.
+  const resolutions = await store.getResolutions(conversationId).catch(() => []);
+  const confirmedResults = resolutions
+    .filter((r) => r.status === 'confirmed' && r.result !== null && r.result !== undefined)
+    .slice(-MAX_CONFIRMED_RESULTS_IN_PROMPT)
+    .map((r) => ({ kind: r.kind, display_name: r.display_name, result: r.result }));
+
+  const { id: runId } = await startRun({
+    userUuid: uuid,
+    conversationId,
+    kind: 'chat',
+    model: resolveAgentModel(),
+    effort: effort ?? 'medium',
+    start: (abortSignal, timing) => streamChat({
+      userUuid: uuid,
+      today: resolvedToday,
+      localTime,
+      selectedDate: context?.selectedDate ?? resolvedToday,
+      tab: context?.tab,
+      focusedResource: context?.focusedResource,
+      messages: history as Parameters<typeof streamChat>[0]['messages'],
+      effort,
+      deniedProposalCount,
+      confirmedResults,
+      abortSignal,
+      timing,
+      usageFeature: featureForRun('chat', typeof screen === 'string' ? screen : context?.tab),
+    }),
+  });
+
+  // The run owns the model call, buffering and persistence; this response is only a subscriber,
+  // so a client disconnect just unsubscribes.
+  streamRunToResponse(res, runId, 0);
+}
+
+function sendRunError(error: unknown, res: import('express').Response): unknown {
+  if (error instanceof RunConflictError) {
+    return res.status(409).json({ message: error.message, runId: error.runId });
+  }
+  // Only reached if the run could not start
+  const err = error as Error;
+  console.error('[chat] Stream error:', err?.message ?? String(error));
+  if (err?.stack) console.error('[chat] Stack:', err.stack);
+  return handleSqlError(error, res);
+}
+
+// POST / — the global AI agent chat endpoint (streams a UI message stream).
+// The thread is the caller's active conversation; `context` says what tab,
+// date and resource the user is looking at.
+router.post('/', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { messages, ...turn } = parseBody(chatSchema, req);
 
   try {
     const conversationId = await resolveActiveConversationId(uuid);
@@ -344,60 +382,135 @@ router.post('/', async (req, res): Promise<any> => {
       return res.status(409).json({ message: 'An assistant run is already in progress for this conversation', runId: running.id });
     }
 
-    // Confirmed propose_mutation resolutions that carry a structured result
-    // (see store.ts's ProposalResolutionRow) feed the next turn's prompt so
-    // the agent learns what it actually created -- see buildVolatileContext.
-    // Fetched server-side (unlike deniedProposalCount) since it must survive
-    // a reload rather than living only in the client's in-memory state.
-    const resolutions = await store.getResolutions(conversationId).catch(() => []);
-    const confirmedResults = resolutions
-      .filter((r) => r.status === 'confirmed' && r.result !== null && r.result !== undefined)
-      .slice(-MAX_CONFIRMED_RESULTS_IN_PROMPT)
-      .map((r) => ({ kind: r.kind, display_name: r.display_name, result: r.result }));
+    const stored = (await store.getConversation(uuid, conversationId))?.messages ?? [];
+    let history = overlayStoredHistory(messages, stored);
 
-    // Persist the last user message immediately (best-effort)
-    const lastUserMsg = messages.length > 0 ? messages[messages.length - 1] : null;
-    if (lastUserMsg && lastUserMsg.role === 'user') {
-      const msgId: string = lastUserMsg.id ?? `user-${Date.now()}`;
-      const parts = Array.isArray(lastUserMsg.parts) ? lastUserMsg.parts : [{ type: 'text', text: String(lastUserMsg.content ?? '') }];
-      await store.appendMessage(uuid, conversationId, msgId, 'user', parts).catch(() => {});
+    // Persist the last user message immediately (best-effort), with any unsent proposal notes on it.
+    const last = history.length > 0 ? history[history.length - 1] : null;
+    if (last && last.role === 'user') {
+      const msgId: string = String(last.id ?? `user-${Date.now()}`);
+      let parts = Array.isArray(last.parts) ? last.parts : [{ type: 'text', text: String(last.content ?? '') }];
+      const notes = await store.getPendingNotes(conversationId).catch(() => []);
+      if (notes.length > 0) {
+        const data = { notes: notes.map(({ toolCallId, status, text }) => ({ toolCallId, status, text })) };
+        parts = [{ type: 'data-proposalNotes', data }, ...parts.filter((p: any) => p?.type !== 'data-proposalNotes')];
+        history = [...history.slice(0, -1), { ...last, parts }];
+      }
+      const rowId = await store.appendMessage(uuid, conversationId, msgId, 'user', parts).catch(() => null);
+      if (rowId !== null) await store.markNotesSent(notes.map((n) => n.id));
     }
 
-    const model = resolveAgentModel();
-    const { id: runId } = await startRun({
-      userUuid: uuid,
-      conversationId,
-      kind: 'chat',
-      model,
-      effort: effort ?? 'medium',
-      start: (abortSignal, timing) => streamChat({
-        userUuid: uuid,
-        today: resolvedToday,
-        localTime: typeof localTime === 'string' ? localTime : undefined,
-        selectedDate,
-        tab: context?.tab,
-        focusedResource: context?.focusedResource,
-        messages: messages as Parameters<typeof streamChat>[0]['messages'],
-        effort,
-        deniedProposalCount,
-        confirmedResults,
-        abortSignal,
-        timing,
-        usageFeature: featureForRun('chat', typeof screen === 'string' ? screen : context?.tab),
-      }),
-    });
-
-    // The run owns the model call, buffering and persistence; this response is only a subscriber,
-    // so a client disconnect just unsubscribes.
-    streamRunToResponse(res, runId, 0);
+    await startChatRun(res, conversationId, history, turn);
   } catch (error) {
-    if (error instanceof RunConflictError) {
-      return res.status(409).json({ message: error.message, runId: error.runId });
+    return sendRunError(error, res);
+  }
+});
+
+// POST /conversations/:id/retry -- runs the last user message again after a failed or stopped reply.
+router.post('/conversations/:id/retry', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { id } = parseParams(idParamsSchema, req);
+  const turn = parseBody(retrySchema, req);
+  try {
+    const found = await requireOwnedConversation(uuid, id, res);
+    if (!found) return;
+    const latest = await getLatestRun(id);
+    const running = getActiveRun(id);
+    if (running?.status === 'running' || latest?.status === 'running') {
+      return res.status(409).json({ message: 'An assistant run is already in progress for this conversation', runId: running?.id });
     }
-    // Only reached if the run could not start
-    const err = error as Error;
-    console.error('[chat] Stream error:', err?.message ?? String(error));
-    if (err?.stack) console.error('[chat] Stack:', err.stack);
+    if (!found.conversation.active) {
+      return res.status(400).json({ message: 'Continue this chat before retrying' });
+    }
+    const { messages } = found;
+    let lastUser = messages.length - 1;
+    while (lastUser >= 0 && messages[lastUser].role !== 'user') lastUser -= 1;
+    const unanswered = lastUser === messages.length - 1;
+    if (lastUser < 0 || (!unanswered && latest?.status !== 'failed' && latest?.status !== 'cancelled')) {
+      return res.status(400).json({ message: 'There is no failed or stopped reply to retry' });
+    }
+    await startChatRun(res, id, messages.slice(0, lastUser + 1), turn);
+  } catch (error) {
+    return sendRunError(error, res);
+  }
+});
+
+const quickAddSchema = z.object({
+  text: z.string().trim().max(4000).optional(),
+  photos: z.array(z.string().regex(IMAGE_DATA_URL, 'must be a base64 image data URL'))
+    .max(MAX_ENTRY_IMAGES, `at most ${MAX_ENTRY_IMAGES} photos`).optional(),
+  today: z.string().regex(BARE_DATE, 'must be a YYYY-MM-DD date string'),
+  localTime: z.string().regex(LOCAL_TIME, 'must be an HH:mm 24-hour time string'),
+}).refine((v) => !!v.text || !!v.photos?.length, { message: 'add a description or a photo', path: ['text'] });
+
+// Users whose quick add is being started, covering the gap before its run row exists.
+const startingQuickAdds = new Set<string>();
+
+// POST /quick-add -- logs food in the background, in its own chat, without touching the active one.
+router.post('/quick-add', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { text, photos = [], today, localTime } = parseBody(quickAddSchema, req);
+  const busy = () => res.status(409).json({ message: 'A quick add is already running' });
+  if (startingQuickAdds.has(uuid)) return busy();
+  startingQuickAdds.add(uuid);
+  try {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id FROM assistant_runs
+       WHERE user_uuid = UUID_TO_BIN(?) AND kind = 'quick_add' AND status = 'running'
+         AND heartbeat_at > DATE_SUB(NOW(3), INTERVAL 2 MINUTE)`,
+      [uuid],
+    );
+    if (rows.length > 0) return busy();
+    const data = await startBackgroundFood({
+      userUuid: uuid,
+      kind: 'quick_add',
+      prompt: text || 'Log the food in the attached photos.',
+      title: text ? undefined : 'Quick add',
+      images: photos,
+      selectedDate: today,
+      localTime,
+    });
+    return res.status(202).json({ data, message: 'Logging in the background' });
+  } catch (error) {
+    return handleSqlError(error, res);
+  } finally {
+    startingQuickAdds.delete(uuid);
+  }
+});
+
+const quickAddParamsSchema = z.object({ runId: z.coerce.number().int().positive() });
+
+// GET /quick-add/:runId -- status, what it logged, the chat title, and the error if it failed.
+router.get('/quick-add/:runId', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { runId } = parseParams(quickAddParamsSchema, req);
+  try {
+    const run = await getQuickAdd(uuid, runId);
+    if (!run) return res.status(404).json({ message: `Quick add ${runId} not found` });
+    const data = {
+      status: run.status,
+      conversationId: run.conversationId,
+      entries: await loggedEntries(uuid, runId),
+      title: run.title,
+      error: run.error,
+    };
+    return res.status(200).json({ data, message: 'Successfully retrieved the quick add' });
+  } catch (error) {
+    return handleSqlError(error, res);
+  }
+});
+
+// POST /quick-add/:runId/undo -- removes everything that run logged; safe to repeat.
+router.post('/quick-add/:runId/undo', async (req, res): Promise<any> => {
+  const { uuid }: User = res.locals.user;
+  const { runId } = parseParams(quickAddParamsSchema, req);
+  try {
+    const run = await getQuickAdd(uuid, runId);
+    if (!run) return res.status(404).json({ message: `Quick add ${runId} not found` });
+    await cancelRun(runId);
+    const removed = await undoQuickAdd(uuid, runId, run.conversationId);
+    return res.status(200).json({ data: { removed }, message: 'Quick add undone' });
+  } catch (error) {
     return handleSqlError(error, res);
   }
 });

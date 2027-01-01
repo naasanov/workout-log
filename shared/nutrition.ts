@@ -4,6 +4,10 @@
 // zod runtime code reaches the client bundle.
 import { z } from 'zod';
 
+/** A non-negative number whose errors name the field. */
+const amount = (label: string) =>
+  z.number({ error: `${label} must be a number` }).nonnegative(`${label} can't be negative`);
+
 export const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'] as const;
 export const ENTRY_SOURCES = ['manual', 'text', 'photo', 'barcode', 'mixed', 'custom'] as const;
 export const INGREDIENT_SOURCES = ['usda', 'off', 'manual', 'custom', 'unc', 'fatsecret'] as const;
@@ -64,19 +68,19 @@ function checkIngredientBasis(
 // Fields shared by ingredientInputSchema and proposeIngredientArgsSchema, which differ
 // only in whether calories/protein_g/carbs_g/fat_g are required.
 const ingredientCoreFields = {
-  name: z.string().min(1).max(255),
-  grams: z.number().positive().nullable().optional(),
+  name: z.string().min(1, 'Ingredient name is required').max(255, 'Ingredient name is too long'),
+  grams: z.number({ error: 'Grams must be a number' }).positive('Grams must be more than zero').nullable().optional(),
   source: z.enum(INGREDIENT_SOURCES),
   source_ref: z.string().max(64).nullable().optional(),
   // Optional micros — carried so meal snapshots and entry totals can sum them.
-  fiber_g: z.number().nonnegative().nullable().optional(),
-  sugar_g: z.number().nonnegative().nullable().optional(),
-  sodium_mg: z.number().nonnegative().nullable().optional(),
+  fiber_g: amount('Fiber').nullable().optional(),
+  sugar_g: amount('Sugar').nullable().optional(),
+  sodium_mg: amount('Sodium').nullable().optional(),
   // Serving basis: an alternative to `grams` for foods with no gram weight
   // (e.g. UNC's "1/2 cup", "1 each"). See checkIngredientBasis above for the
   // exactly-one-basis invariant this row must satisfy.
-  serving_qty: z.number().positive().nullable().optional(),
-  serving_label: z.string().max(64).nullable().optional(),
+  serving_qty: z.number({ error: 'Servings must be a number' }).positive('Servings must be more than zero').nullable().optional(),
+  serving_label: z.string().max(64, 'Serving name is too long').nullable().optional(),
 };
 
 // One ingredient row as sent by the client. Macros are the contribution at
@@ -87,10 +91,10 @@ const ingredientCoreFields = {
 export const ingredientInputSchema = z
   .object({
     ...ingredientCoreFields,
-    calories: z.number().nonnegative(),
-    protein_g: z.number().nonnegative(),
-    carbs_g: z.number().nonnegative(),
-    fat_g: z.number().nonnegative(),
+    calories: amount('Calories'),
+    protein_g: amount('Protein'),
+    carbs_g: amount('Carbs'),
+    fat_g: amount('Fat'),
   })
   .superRefine(checkIngredientBasis);
 
@@ -98,7 +102,7 @@ export const ingredientInputSchema = z
 export const entryInputSchema = z.object({
   localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   meal: z.enum(MEALS),
-  name: z.string().min(1).max(255),
+  name: z.string().min(1, 'Name is required').max(255, 'Name is too long'),
   source: z.enum(ENTRY_SOURCES),
   barcode: z.string().max(32).nullable().optional(),
   // Provenance: set when this entry was logged from a custom food/meal so that
@@ -109,11 +113,13 @@ export const entryInputSchema = z.object({
 
 // PUT /goals — every field optional/nullable (clear a goal by sending null).
 export const goalsSchema = z.object({
-  calories: z.number().nonnegative().nullable().optional(),
-  protein_g: z.number().nonnegative().nullable().optional(),
-  carbs_g: z.number().nonnegative().nullable().optional(),
-  fat_g: z.number().nonnegative().nullable().optional(),
-  fiber_g: z.number().nonnegative().nullable().optional(),
+  calories: amount('Calories').nullable().optional(),
+  protein_g: amount('Protein').nullable().optional(),
+  carbs_g: amount('Carbs').nullable().optional(),
+  fat_g: amount('Fat').nullable().optional(),
+  fiber_g: amount('Fiber').nullable().optional(),
+  sugar_g: amount('Sugar').nullable().optional(),
+  sodium_mg: amount('Sodium').nullable().optional(),
 });
 
 export const foodSearchResultSchema = z
@@ -146,6 +152,8 @@ export const foodSearchResultSchema = z
     // gating in the client. Optional/nullable because only source: 'custom' results
     // have a kind — USDA and Open Food Facts results (providers.ts) never set it.
     kind: z.enum(['food', 'meal']).nullable().optional(),
+    // Search ranking group: the user's own, plain generic foods, then branded items.
+    tier: z.enum(['own', 'generic', 'branded']).optional(),
   })
   .superRefine((val, ctx) => {
     const hasPer100g = val.per100g != null;
@@ -358,6 +366,8 @@ export const proposeCustomFoodArgsSchema = z.object({
   notes: z.string().max(1000).nullable().optional(),
   ingredients: z.array(proposeCustomFoodIngredientSchema),
   servings: z.array(proposeCustomFoodServingSchema),
+  // Field names the assistant was unsure about, flagged on the proposal card.
+  needs_check: z.array(z.string().max(64)).max(30).nullable().optional(),
 });
 export type ProposeCustomFoodArgs = z.infer<typeof proposeCustomFoodArgsSchema>;
 
@@ -370,16 +380,60 @@ export const customServingSchema = z.object({
 });
 export type CustomServing = z.infer<typeof customServingSchema>;
 
+/** A custom portion as sent; the server computes its weight. */
+export const servingInputSchema = z.object({
+  label: z.string().min(1, 'Portion name is required').max(64, 'Portion name is too long'),
+  def_type: z.enum(['grams', 'fraction', 'portion']),
+  def_value: z.number({ error: 'Portion size must be a number' }).positive('Portion size must be more than zero'),
+  // Only read when def_type is 'portion': the earlier custom portion def_value multiplies.
+  base_label: z.string().max(64).nullable().optional(),
+  grams: z.number().nonnegative().optional(),
+});
+
 /** Input payload for creating or updating a custom food/meal. */
 export const customFoodInputSchema = z.object({
   kind: z.enum(['food', 'meal']),
-  name: z.string().min(1).max(255),
-  notes: z.string().max(1000).nullable().optional(),
+  name: z.string().min(1, 'Name is required').max(255, 'Name is too long'),
+  notes: z.string().max(1000, 'Notes are too long').nullable().optional(),
   status: z.enum(['draft', 'saved']),
   ingredients: z.array(ingredientInputSchema),
-  servings: z.array(customServingSchema),
+  servings: z.array(servingInputSchema),
+  // Weight of the whole batch, used when an ingredient has no grams. Absent keeps the stored value.
+  batch_grams: z.number({ error: 'Batch weight must be a number' }).positive('Batch weight must be more than zero').nullable().optional(),
+  needs_check: z.array(z.string().max(64)).max(30).nullable().optional(),
 });
 export type CustomFoodInput = z.infer<typeof customFoodInputSchema>;
+
+/** One selectable portion, with the values of ONE of it (null when the batch weight is unknown). */
+export interface RecipePortion {
+  key: string;
+  label: string;
+  builtin: boolean;
+  def_type: 'grams' | 'fraction' | 'portion';
+  def_value: number;
+  base_label: string | null;
+  grams: number | null;
+  calories: number | null;
+  protein_g: number | null;
+  carbs_g: number | null;
+  fat_g: number | null;
+  fiber_g: number | null;
+  sugar_g: number | null;
+  sodium_mg: number | null;
+}
+
+/** The label values of one serving of a custom food, and what a serving is. */
+export interface PerServing {
+  grams: number | null;
+  label: string | null;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g: number | null;
+  sugar_g: number | null;
+  sodium_mg: number | null;
+}
 
 /** The persisted custom food/meal row returned to the client. */
 export const customFoodRowSchema = z.object({
@@ -407,6 +461,11 @@ export const customFoodRowSchema = z.object({
   servings: z.array(customServingSchema.extend({ id: z.number(), sort_order: z.number() })),
   created_at: z.string(),
   updated_at: z.string(),
+  batch_grams: z.number().nullable().optional(),
+  needs_check: z.array(z.string()).nullable().optional(),
+  per_serving: z.custom<PerServing>().nullable().optional(),
+  portions: z.array(z.custom<RecipePortion>()).optional(),
+  used_in_entries: z.number().optional(),
 });
 export type CustomFoodRow = z.infer<typeof customFoodRowSchema>;
 
@@ -445,3 +504,46 @@ export interface DayResponse {
   totals: DayTotals;
   entries: EntryRow[];
 }
+
+// ---- Day actions, pins, recipe logging ----
+
+/** A real calendar date as YYYY-MM-DD. */
+export const localDateSchema = z
+  .string({ error: 'Date is required' })
+  .refine((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), 'Date must be a real date in YYYY-MM-DD format');
+
+const idList = z
+  .array(z.number().int().positive(), { error: 'ids must be a list of ids' })
+  .min(1, 'ids must not be empty')
+  .max(200, 'ids can hold at most 200 entries');
+
+export const entryIdsSchema = z.object({ ids: idList });
+export const logAgainSchema = z.object({ date: localDateSchema.optional(), meal: z.enum(MEALS).optional() });
+export const copyEntriesSchema = z.object({ from_date: localDateSchema, meal: z.enum(MEALS).optional(), to_date: localDateSchema });
+export const clearEntriesSchema = z.object({ date: localDateSchema, meal: z.enum(MEALS).optional() });
+export const pinEntrySchema = z.object({ entry_id: z.number().int().positive() });
+export const pinOrderSchema = z.object({ ids: z.array(z.number().int().positive()).max(500) });
+export const dismissSuggestionSchema = z.object({ name: z.string().trim().min(1, 'Name is required').max(255) });
+
+const portionLogFields = {
+  portion_key: z.string().min(1, 'Choose a portion').max(80),
+  quantity: z.number({ error: 'Amount must be a number' }).positive('Amount must be more than zero'),
+  date: localDateSchema.optional(),
+  meal: z.enum(MEALS),
+  name: z.string().trim().min(1).max(255).optional(),
+};
+export const logPortionSchema = z.object(portionLogFields);
+export type LogPortionInput = z.infer<typeof logPortionSchema>;
+export const saveAndLogSchema = z.object({
+  ...portionLogFields,
+  // An existing draft or recipe to save over; omitted creates a new one.
+  id: z.number().int().positive().optional(),
+  recipe: customFoodInputSchema,
+});
+
+export const suggestTargetsSchema = z.object({
+  aim: z.enum(['lose', 'maintain', 'gain']),
+  pace: z.number().positive('Pace must be more than zero').max(3, 'Pace can be at most 3 lb a week').optional(),
+  activity: z.enum(['light', 'moderate', 'active']),
+});
+export type SuggestTargetsInput = z.infer<typeof suggestTargetsSchema>;

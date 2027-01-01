@@ -43,8 +43,9 @@ function isDataUri(value) {
  *
  * Returns `{ parts, changed }` — `changed` is false when nothing needed
  * redaction, letting the caller skip the UPDATE entirely.
+ * `markerType` names the part left in place of a removed image.
  */
-function redactParts(parts) {
+function redactParts(parts, markerType = 'data-imageRedacted') {
   if (!Array.isArray(parts)) return { parts, changed: false };
 
   let changed = false;
@@ -59,7 +60,7 @@ function redactParts(parts) {
       isDataUri(part.url)
     ) {
       changed = true;
-      return { type: 'data-imageRedacted', data: { mediaType: part.mediaType } };
+      return { type: markerType, data: { mediaType: part.mediaType } };
     }
 
     if (
@@ -141,6 +142,37 @@ function trimToolPayloads(parts) {
 }
 
 /**
+ * What an archived chat keeps: text and data parts. Images become `data-imageExpired`, tool calls
+ * and reasoning are dropped, and a tool call listed in `summaries` (toolCallId to { kind, text,
+ * ids }) leaves a `data-proposalSummary` in its place. Idempotent.
+ */
+function stripForArchive(parts, summaries = new Map()) {
+  if (!Array.isArray(parts)) return { parts, changed: false };
+
+  const images = redactParts(parts, 'data-imageExpired');
+  let changed = images.changed;
+  const next = [];
+  for (const part of images.parts) {
+    const type = part && typeof part.type === 'string' ? part.type : '';
+    if (type.startsWith('tool-') || type === 'dynamic-tool') {
+      changed = true;
+      const summary = summaries.get(part.toolCallId);
+      if (summary) next.push({ type: 'data-proposalSummary', data: { toolCallId: part.toolCallId, ...summary } });
+    } else if (type === 'reasoning' || type === 'step-start') {
+      changed = true;
+    } else if (type === 'text' && part.providerMetadata !== undefined) {
+      // A stored item id replays as a reference that fails once its reasoning partner is gone.
+      const { providerMetadata, ...text } = part;
+      changed = true;
+      next.push(text);
+    } else {
+      next.push(part);
+    }
+  }
+  return { parts: next, changed };
+}
+
+/**
  * True if a mysql2 error is JawsDB revoking INSERT for exceeding the storage
  * quota (error 1142, ER_TABLEACCESS_DENIED_ERROR). Pulled out as its own
  * predicate so the OPTIMIZE-TABLE catch-and-log path in
@@ -151,4 +183,4 @@ function isInsertPrivilegeError(err) {
   return Boolean(err) && err.code === 'ER_TABLEACCESS_DENIED_ERROR';
 }
 
-module.exports = { redactParts, isDataUri, trimToolPayloads, isInsertPrivilegeError };
+module.exports = { redactParts, stripForArchive, isDataUri, trimToolPayloads, isInsertPrivilegeError };

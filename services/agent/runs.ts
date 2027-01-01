@@ -6,6 +6,9 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import type { StreamTextResult, ToolSet, UIMessageChunk } from 'ai';
 import pool from '../../database';
 import * as store from '../conversations/store';
+import { tryCleanArchived } from '../conversations/archive';
+import { scheduleTitle } from '../conversations/titles';
+import { partsForUnfinishedReply } from './history';
 import type { ChatTimingHooks } from './index';
 
 export type RunKind = 'chat' | 'quick_add' | 'shortcut';
@@ -42,13 +45,16 @@ export interface StartRunOptions {
   kind?: RunKind;
   model: string;
   effort?: string | null;
-  start: (signal: AbortSignal, timing: ChatTimingHooks) => Promise<RunStreamResult>;
+  start: (signal: AbortSignal, timing: ChatTimingHooks, runId: number) => Promise<RunStreamResult>;
+  /** Runs after the reply is stored and before the run reads as ended; `error` is safe to show. */
+  onSettled?: (runId: number, status: RunStatus, error: string | null) => Promise<void>;
 }
 
 export interface RunSummary {
   id: number;
   status: RunStatus;
   lastSeq: number;
+  error: string | null;
 }
 
 interface Subscriber {
@@ -74,6 +80,7 @@ interface Run {
   kind: RunKind;
   status: RunStatus;
   error: string | null;
+  onSettled?: StartRunOptions['onSettled'];
   buffer: UIMessageChunk[];
   subscribers: Set<Subscriber>;
   controller: AbortController;
@@ -99,8 +106,22 @@ function errorText(error: unknown): string {
   try { return JSON.stringify(error); } catch { return String(error); }
 }
 
+const ERROR_MAX_LENGTH = 300;
+
+/** A provider or driver error as plain text fit to show: one line, with keys, tokens and URLs removed. */
+export function sanitizeError(message: string): string {
+  return message
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b(sk|rk|pk|ghp|gho|github_pat)[-_][A-Za-z0-9_*-]{4,}/g, '[redacted]')
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, ERROR_MAX_LENGTH);
+}
+
 function summarize(run: Run): RunSummary {
-  return { id: run.id, status: run.status, lastSeq: run.buffer.length };
+  return { id: run.id, status: run.status, lastSeq: run.buffer.length, error: run.error };
 }
 
 function buildTiming(run: Run): ChatTimingHooks {
@@ -154,7 +175,15 @@ async function writeSteps(run: Run): Promise<void> {
 }
 
 /** Writes the terminal row (only while still running), the timing rows, then tells subscribers. */
-async function finalize(run: Run, status: RunStatus, error: string | null, messageRowId: number | null): Promise<void> {
+async function finalize(run: Run, status: RunStatus, rawError: string | null, messageRowId: number | null): Promise<void> {
+  const error = rawError === null ? null : sanitizeError(rawError);
+  try {
+    await run.onSettled?.(run.id, status, error);
+  } catch (err) {
+    console.error('[runs] onSettled failed:', err);
+  }
+  // A chat archived while its reply ran still gets the archive rules.
+  await tryCleanArchived(run.conversationId);
   run.status = status;
   run.error = error;
   run.endedAtMs = Date.now();
@@ -172,6 +201,7 @@ async function finalize(run: Run, status: RunStatus, error: string | null, messa
   } catch (err) {
     console.error('[runs] finalize failed:', err);
   }
+  if (status === 'completed' && run.kind === 'chat') scheduleTitle(run.conversationId, 'reply');
   const slot = slots.get(run.conversationId);
   if (slot && slot.runId === run.id) slots.delete(run.conversationId);
   for (const sub of [...run.subscribers]) {
@@ -206,10 +236,12 @@ async function drain(run: Run, result: RunStreamResult): Promise<void> {
   let responseMessage: { id?: string; parts?: unknown[] } | null = null;
   let isAborted = false;
   let streamError: string | null = null;
-  const toError = (error: unknown): string => { streamError = errorText(error); return streamError; };
+  const toError = (error: unknown): string => { streamError = errorText(error); return sanitizeError(streamError); };
   try {
     const ui = result.toUIMessageStream({
       sendReasoning: true,
+      // Sent in the start chunk, so the client's copy and the stored row share an id.
+      generateMessageId: () => `asst-${crypto.randomUUID()}`,
       onEnd: (event: { responseMessage: { id?: string; parts?: unknown[] }; isAborted: boolean }) => { responseMessage = event.responseMessage; isAborted = event.isAborted; },
       onError: toError,
     });
@@ -225,10 +257,12 @@ async function drain(run: Run, result: RunStreamResult): Promise<void> {
 
   let rowId: number | null = null;
   const msg = responseMessage as { id?: string; parts?: unknown[] } | null;
-  if (msg) {
+  const stopped = run.cancelReason === 'user';
+  if (msg || stopped) {
     try {
-      const msgId = msg.id ?? `asst-${Date.now()}`;
-      const parts = Array.isArray(msg.parts) ? msg.parts : [];
+      const msgId = msg?.id || `asst-${run.id}`;
+      let parts: unknown[] = Array.isArray(msg?.parts) ? msg!.parts! : [];
+      if (isAborted || run.cancelReason || streamError !== null) parts = partsForUnfinishedReply(parts, stopped);
       rowId = await store.appendMessage(run.userUuid, run.conversationId, msgId, 'assistant', parts as never[]);
       if ((isAborted || run.cancelReason) && rowId !== null) await store.markInterrupted(rowId).catch(() => {});
     } catch {
@@ -274,6 +308,7 @@ export async function startRun(opts: StartRunOptions): Promise<{ id: number }> {
     kind: opts.kind ?? 'chat',
     status: 'running',
     error: null,
+    onSettled: opts.onSettled,
     buffer: [],
     subscribers: new Set(),
     controller: new AbortController(),
@@ -294,7 +329,7 @@ export async function startRun(opts: StartRunOptions): Promise<{ id: number }> {
 
   let result: RunStreamResult;
   try {
-    result = await opts.start(run.controller.signal, buildTiming(run));
+    result = await opts.start(run.controller.signal, buildTiming(run), id);
   } catch (err) {
     await finalize(run, 'failed', errorText(err), null);
     throw err;
@@ -356,10 +391,20 @@ export function getRunSummary(runId: number): RunSummary | null {
   return run ? summarize(run) : null;
 }
 
-/** The owner's run row (ownership scoped by user_uuid), or null when it is not theirs or missing. */
+/** The status of a conversation's newest run, from any process. */
+export async function getLatestRun(conversationId: number): Promise<{ status: RunStatus; messageRowId: number | null } | null> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT status, assistant_message_row_id AS messageRowId FROM assistant_runs WHERE conversation_id = ? ORDER BY id DESC LIMIT 1',
+    [conversationId],
+  );
+  return rows.length > 0 ? { status: rows[0].status as RunStatus, messageRowId: rows[0].messageRowId as number | null } : null;
+}
+
+/** The owner's run row (ownership scoped by user_uuid), or null when it is not theirs, missing or in a deleted chat. */
 export async function getOwnedRunStatus(userUuid: string, runId: number): Promise<RunStatus | null> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    'SELECT status FROM assistant_runs WHERE id = ? AND user_uuid = UUID_TO_BIN(?)',
+    `SELECT r.status FROM assistant_runs r JOIN conversations c ON c.id = r.conversation_id
+     WHERE r.id = ? AND r.user_uuid = UUID_TO_BIN(?) AND c.deleted_at IS NULL`,
     [runId, userUuid],
   );
   return rows.length > 0 ? (rows[0].status as RunStatus) : null;

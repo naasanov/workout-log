@@ -18,6 +18,85 @@ export const TRIM_BLOCK_TURNS = 4;
 
 const IMAGE_PLACEHOLDER_TEXT = '[image attached earlier, not replayed]';
 
+const REPLAYED_ASSISTANT_DATA = new Set(['data-stopped', 'data-proposalSummary']);
+const FINISHED_TOOL_STATES = new Set(['output-available', 'output-error', 'output-denied']);
+
+/** Follows a stopped reply in the model's history. */
+export const STOP_NOTE = '[Note: the user stopped this reply before it finished.]';
+
+export function isStopped(message: ChatMessage): boolean {
+  return Array.isArray(message?.parts) && message.parts.some((p: MessagePart) => p?.type === 'data-stopped');
+}
+
+/** The model-facing text of the stored data parts; other data parts are UI-only. */
+export function dataPartToText(part: MessagePart): { type: 'text'; text: string } | undefined {
+  const data = part?.data;
+  switch (part?.type) {
+    case 'data-proposalNotes': {
+      const lines = (data?.notes ?? []).map((n: { text: string }) => `- ${n.text}`).join('\n');
+      return lines ? { type: 'text', text: `[Proposal updates since your last reply]\n${lines}` } : undefined;
+    }
+    case 'data-proposalSummary': {
+      const ids = data?.ids?.length ? `, id ${data.ids.join(', ')}` : '';
+      return { type: 'text', text: `[Confirmed by the user: ${data?.text} (${data?.kind}${ids})]` };
+    }
+    case 'data-imageExpired':
+    case 'data-imageRedacted':
+      return { type: 'text', text: '[image no longer available]' };
+    default:
+      return undefined;
+  }
+}
+
+/** Gives every tool call without a result a 'cancelled' one, which the provider requires to accept a replay. */
+export function settleToolCalls(parts: MessagePart[]): MessagePart[] {
+  return parts.map((part: MessagePart) => {
+    const isTool = toolName(part) !== null || part?.type === 'dynamic-tool';
+    if (!isTool || FINISHED_TOOL_STATES.has(part.state) || part.payloadTrimmed) return part;
+    const { providerExecuted, callProviderMetadata, resultProviderMetadata, output, rawInput, ...rest } = part;
+    return { ...rest, input: part.input ?? rawInput ?? {}, state: 'output-error', errorText: 'cancelled' };
+  });
+}
+
+/**
+ * The parts to store for a reply that was stopped or failed. Its provider items may not exist
+ * server-side, so reasoning and item ids go and the rest replays inline.
+ */
+export function partsForUnfinishedReply(parts: MessagePart[], stopped: boolean): MessagePart[] {
+  const kept = settleToolCalls(parts.filter((p: MessagePart) => p?.type !== 'reasoning')).map(stripReplayProviderMetadata);
+  return stopped ? [...kept, { type: 'data-stopped', data: {} }] : kept;
+}
+
+interface StoredForOverlay {
+  id: number;
+  message_id: string;
+  role: string;
+  parts: MessagePart[];
+}
+
+/**
+ * Applies what only the server knows to the client's copy of the history: proposal notes sent with a
+ * user message, and the stored form of a stopped or cut-off reply. Replays stay identical per turn.
+ */
+export function overlayStoredHistory(messages: ChatMessage[], stored: StoredForOverlay[]): ChatMessage[] {
+  const byId = new Map<string, StoredForOverlay>();
+  for (const row of stored) {
+    byId.set(String(row.id), row);
+    if (row.message_id) byId.set(row.message_id, row);
+  }
+  return messages.map((message) => {
+    const row = byId.get(String(message?.id));
+    if (!row || row.role !== message.role || !Array.isArray(message.parts)) return message;
+    if (message.role === 'user') {
+      const notes = row.parts.filter((p: MessagePart) => p?.type === 'data-proposalNotes');
+      if (notes.length === 0) return message;
+      return { ...message, parts: [...notes, ...message.parts.filter((p: MessagePart) => p?.type !== 'data-proposalNotes')] };
+    }
+    const unfinished = isStopped(row) || row.parts.some((p: MessagePart) => p?.errorText === 'cancelled');
+    return unfinished ? { ...message, parts: row.parts } : message;
+  });
+}
+
 function toolName(part: MessagePart): string | null {
   if (typeof part?.type !== 'string' || !part.type.startsWith('tool-')) return null;
   return part.type.slice('tool-'.length);
@@ -43,7 +122,7 @@ function trimAssistantMessage(message: ChatMessage): ChatMessage | null {
   const kept: MessagePart[] = [];
   for (const part of parts) {
     const name = toolName(part);
-    if (part?.type === 'text' || name?.startsWith('propose_')) {
+    if (part?.type === 'text' || name?.startsWith('propose_') || REPLAYED_ASSISTANT_DATA.has(part?.type)) {
       kept.push(stripReplayProviderMetadata(part));
     } else if (name !== null) {
       kept.push(toolPlaceholder(part));

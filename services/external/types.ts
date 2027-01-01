@@ -120,8 +120,20 @@ export interface EmailService {
   send(message: EmailMessage): Promise<{ ok: true } | { ok: false; status?: number }>;
 }
 
+export interface TitleResult {
+  title: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** A short chat title from a small model. Separate from LlmService so fakes never touch the chat script. */
+export interface TitleService {
+  generate(input: { model: string; transcript: string }): Promise<TitleResult>;
+}
+
 export interface Externals {
   llm: LlmService;
+  titles: TitleService;
   food: FoodDataService;
   fatsecret: FatSecretService;
   unc: UncDiningService;

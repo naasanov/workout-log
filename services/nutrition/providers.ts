@@ -160,6 +160,7 @@ function mapUsdaFood(food: any, queryTokens: Set<string>): FoodSearchResult | nu
         sodium_mg: nm[1093] !== null ? nm[1093]! : null,
       },
       serving_grams: food.servingSize ?? null,
+      tier: food.dataType === 'Branded' ? 'branded' : 'generic',
     };
 
     // cache by source_ref
@@ -223,6 +224,7 @@ async function searchOFF(query: string): Promise<FoodSearchResult[]> {
           },
           serving_grams: p.serving_quantity ? Number(p.serving_quantity) : null,
           serving_description: describeServing(p.serving_size),
+          tier: 'branded',
         };
         cache.set(String(sourceRef), result);
         const countriesTags: string[] = Array.isArray(p.countries_tags) ? p.countries_tags : [];
@@ -525,6 +527,28 @@ export async function getPortionsBatch(
   return results;
 }
 
+const TIER_ORDER = { own: 0, generic: 1, branded: 2 } as const;
+const CALORIE_TOLERANCE = 0.05;
+
+const tierRank = (food: FoodSearchResult) => TIER_ORDER[food.tier ?? 'branded'];
+
+/** The same food from two sources: equal normalized names and calories per 100 g within 5%. */
+function nearIdentical(a: FoodSearchResult, b: FoodSearchResult): boolean {
+  if (a.source === b.source || a.per100g == null || b.per100g == null) return false;
+  if (normalizeForDedupe(a.name) !== normalizeForDedupe(b.name)) return false;
+  const [x, y] = [a.per100g.calories, b.per100g.calories];
+  return Math.abs(x - y) <= Math.max(x, y) * CALORIE_TOLERANCE;
+}
+
+/** Own foods, then generic, then branded, each group keeping its order; cross-source repeats dropped. */
+export function rankByTier(results: FoodSearchResult[]): FoodSearchResult[] {
+  const kept: FoodSearchResult[] = [];
+  for (const food of [...results].sort((a, b) => tierRank(a) - tierRank(b))) {
+    if (!kept.some((better) => nearIdentical(better, food))) kept.push(food);
+  }
+  return kept;
+}
+
 /**
  * Source-agnostic food search: custom items first, then USDA/OFF.
  * Duplicate suppression: skip external results whose name exactly matches a custom
@@ -540,7 +564,7 @@ export async function searchAllFoods(userUuid: string, query: string): Promise<F
   const customNames = new Set(custom.map((c) => c.name.toLowerCase()));
   const filtered = external.filter((e) => !customNames.has(e.name.toLowerCase()));
 
-  return [...custom, ...filtered];
+  return rankByTier([...custom, ...filtered]);
 }
 
 /**
@@ -598,6 +622,7 @@ export async function lookupBarcodeFromOff(code: string): Promise<FoodSearchResu
       },
       serving_grams: p.serving_quantity ? Number(p.serving_quantity) : null,
       serving_description: describeServing(p.serving_size),
+      tier: 'branded',
     };
 
     cache.set(`off-barcode-${code}`, result);

@@ -56,7 +56,7 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
         dateColumnType: 'date',
         // fiber_g is nullable; COALESCE is a no-op for the other (NOT NULL) macro columns.
         valueExpr: `COALESCE(${parsed.field}, 0)`,
-        conditions: ['user_uuid = UUID_TO_BIN(?)'],
+        conditions: ['user_uuid = UUID_TO_BIN(?)', 'deleted_at IS NULL'],
         params: [userUuid],
         dayAgg: 'sum',
         defaultAgg: 'avg',

@@ -318,7 +318,7 @@ test('mutation proposal tools', async (t) => {
     await nutritionStore.putGoals(user.uuid, { calories: 2000, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
 
     const merged = await nutritionStore.putGoals(user.uuid, { calories: 1800 });
-    assert.deepEqual(merged, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(merged, { calories: 1800, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
   });
 
   await t.test('putGoals clears a field only when it is explicitly sent as null', async () => {
@@ -326,6 +326,6 @@ test('mutation proposal tools', async (t) => {
     await nutritionStore.putGoals(user.uuid, { calories: 2000, protein_g: 150, carbs_g: 250, fat_g: 70, fiber_g: 30 });
 
     const cleared = await nutritionStore.putGoals(user.uuid, { protein_g: null });
-    assert.deepEqual(cleared, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30 });
+    assert.deepEqual(cleared, { calories: 2000, protein_g: null, carbs_g: 250, fat_g: 70, fiber_g: 30, sugar_g: null, sodium_mg: null });
   });
 });

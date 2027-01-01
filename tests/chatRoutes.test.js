@@ -85,6 +85,8 @@ test('chat routes', async (t) => {
     await db.closePool();
   });
 
+  const say = (user, id) => store.appendMessage(user.uuid, id, `m-${Math.random()}`, 'user', [{ type: 'text', text: 'hi' }]);
+
   // ---- Auth ----
 
   await t.test('every endpoint rejects an unauthenticated request', async () => {
@@ -115,14 +117,14 @@ test('chat routes', async (t) => {
     const user = await createUser();
     const { status, body } = await post(baseUrl, user, '/', { messages: 'nope' });
     assert.equal(status, 400);
-    assert.equal(body.message, 'messages must be an array');
+    assert.equal(body.fieldErrors.messages, 'messages must be an array');
   });
 
   await t.test('POST / rejects a malformed context', async () => {
     const user = await createUser();
     const { status, body } = await post(baseUrl, user, '/', { messages: [], context: { selectedDate: 'not-a-date' } });
     assert.equal(status, 400);
-    assert.equal(body.message, 'context must describe { tab?, selectedDate?, focusedResource? }');
+    assert.ok(body.fieldErrors['context.selectedDate']);
   });
 
   // POST / itself needs a live OpenAI key to stream a real model response, so
@@ -157,7 +159,9 @@ test('chat routes', async (t) => {
   await t.test('GET /conversations lists most-recently-updated first', async () => {
     const user = await createUser();
     const idOld = await store.createConversation(user.uuid);
+    await say(user, idOld);
     const idNew = await store.createConversation(user.uuid); // archives idOld
+    await say(user, idNew);
     await pool.query('UPDATE conversations SET updated_at = DATE_SUB(NOW(), INTERVAL 1 DAY) WHERE id = ?', [idOld]);
 
     const { status, body } = await get(baseUrl, user, '/conversations');
@@ -178,9 +182,9 @@ test('chat routes', async (t) => {
   await t.test('GET /conversations only returns the caller\'s own conversations', async () => {
     const userA = await createUser();
     const userB = await createUser();
-    await store.createConversation(userA.uuid);
-    await store.createConversation(userB.uuid);
-    await store.createConversation(userB.uuid);
+    await say(userA, await store.createConversation(userA.uuid));
+    await say(userB, await store.createConversation(userB.uuid));
+    await say(userB, await store.createConversation(userB.uuid));
 
     const { body: bodyA } = await get(baseUrl, userA, '/conversations');
     const { body: bodyB } = await get(baseUrl, userB, '/conversations');
@@ -193,6 +197,7 @@ test('chat routes', async (t) => {
   await t.test('POST /conversations starts a new chat and archives the previous active one', async () => {
     const user = await createUser();
     const idOld = await store.createConversation(user.uuid);
+    await say(user, idOld);
 
     const { status, body } = await post(baseUrl, user, '/conversations', {});
     assert.equal(status, 201);
@@ -285,7 +290,7 @@ test('chat routes', async (t) => {
 
   // ---- delete ----
 
-  await t.test('DELETE /conversations/:id removes the conversation, its messages, and its resolutions', async () => {
+  await t.test('DELETE /conversations/:id hides the conversation and keeps its rows for restore', async () => {
     const user = await createUser();
     const id = await store.createConversation(user.uuid);
     await store.appendMessage(user.uuid, id, 'm1', 'user', [{ type: 'text', text: 'hi' }]);
@@ -300,8 +305,8 @@ test('chat routes', async (t) => {
 
     const [msgRows] = await pool.query('SELECT * FROM chat_messages WHERE conversation_id = ?', [id]);
     const [resRows] = await pool.query('SELECT * FROM proposal_resolutions WHERE conversation_id = ?', [id]);
-    assert.equal(msgRows.length, 0);
-    assert.equal(resRows.length, 0);
+    assert.equal(msgRows.length, 1);
+    assert.equal(resRows.length, 1);
   });
 
   await t.test('DELETE /conversations/:id 404s for another user\'s conversation and leaves it intact', async () => {
@@ -382,7 +387,7 @@ test('chat routes', async (t) => {
       status: 'confirmed',
     });
     assert.equal(status, 400);
-    assert.equal(body.message, 'kind must be a non-empty string of at most 32 characters');
+    assert.equal(body.fieldErrors.kind, 'kind must be a non-empty string of at most 32 characters');
   });
 
   await t.test('resolutions endpoints 404 for another user\'s conversation', async () => {

@@ -105,7 +105,29 @@ function matchFoods(query: string) {
   return FAKE_FOODS.filter((f) => tokens.some((t) => f.name.toLowerCase().includes(t)));
 }
 
+/** Transcripts the fake title model was given, in order. */
+export const fakeTitleCalls: Array<{ model: string; transcript: string }> = [];
+let fakeTitle: string | Error | null = null;
+
+/** Scripts the next titles; an Error makes the call fail, null restores the default (the first message). */
+export function setFakeTitle(title: string | Error | null): void {
+  fakeTitle = title;
+}
+
+export function resetFakeTitles(): void {
+  fakeTitle = null;
+  fakeTitleCalls.length = 0;
+}
+
 export const fakeExternals: Externals = {
+  titles: {
+    generate: async (input) => {
+      fakeTitleCalls.push(input);
+      if (fakeTitle instanceof Error) throw fakeTitle;
+      const first = input.transcript.split('\n')[0].replace(/^User: /, '');
+      return { title: fakeTitle ?? first.slice(0, 80), inputTokens: 50, outputTokens: 5 };
+    },
+  },
   llm: {
     languageModel: fakeLanguageModel,
     webSearchTool: () =>

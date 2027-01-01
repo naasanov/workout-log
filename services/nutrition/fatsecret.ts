@@ -109,6 +109,8 @@ export function mapSearchItem(item: any): FoodSearchResult | null {
   if (!parsed || !name) return null;
   const macros = { calories: parsed.calories, protein_g: parsed.protein_g, carbs_g: parsed.carbs_g, fat_g: parsed.fat_g };
 
+  const tier = item.food_type === 'Generic' ? ('generic' as const) : ('branded' as const);
+
   const gramMatch = parsed.basis.match(/^(\d+(?:\.\d+)?)\s*g$/i);
   if (gramMatch) {
     const grams = parseFloat(gramMatch[1]);
@@ -118,6 +120,7 @@ export function mapSearchItem(item: any): FoodSearchResult | null {
       name,
       source: 'fatsecret',
       source_ref: String(item.food_id),
+      tier,
       per100g: {
         calories: round2(macros.calories * k),
         protein_g: round2(macros.protein_g * k),
@@ -130,6 +133,7 @@ export function mapSearchItem(item: any): FoodSearchResult | null {
     name,
     source: 'fatsecret',
     source_ref: String(item.food_id),
+    tier,
     per100g: null,
     per_serving: macros,
     serving_label: parsed.basis.slice(0, 64),

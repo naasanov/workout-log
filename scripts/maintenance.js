@@ -18,22 +18,12 @@ function cutoffParam(now) {
   return now instanceof Date ? toMysqlDatetime(now) : now;
 }
 
-/**
- * Deletes conversations whose archive expiry has passed, with their chat_messages and
- * proposal_resolutions (neither table has a foreign key to conversations). Active chats
- * (archived_at NULL) are never touched.
- */
-async function deleteExpiredArchivedChats(pool, now) {
-  const cutoff = cutoffParam(now);
+/** Hard-deletes the conversations matching `where`, with their chat_messages and proposal_resolutions. */
+async function deleteConversationsWhere(pool, where, params) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [rows] = await conn.query(
-      `SELECT id FROM conversations
-       WHERE archived_at IS NOT NULL
-         AND COALESCE(expires_at, DATE_ADD(archived_at, INTERVAL ? DAY)) < COALESCE(?, NOW())`,
-      [ARCHIVE_EXPIRY_DAYS, cutoff],
-    );
+    const [rows] = await conn.query(`SELECT id FROM conversations WHERE ${where}`, params);
     const ids = rows.map((r) => r.id);
     let messages = 0;
     let resolutions = 0;
@@ -43,7 +33,6 @@ async function deleteExpiredArchivedChats(pool, now) {
       await conn.query('DELETE FROM conversations WHERE id IN (?)', [ids]);
     }
     await conn.commit();
-    console.log(`[maintenance] archived chats: deleted ${ids.length} conversations, ${messages} messages, ${resolutions} resolutions`);
     return { conversations: ids.length, messages, resolutions };
   } catch (err) {
     await conn.rollback();
@@ -51,6 +40,33 @@ async function deleteExpiredArchivedChats(pool, now) {
   } finally {
     conn.release();
   }
+}
+
+/**
+ * Deletes conversations whose archive expiry has passed (chat_messages and proposal_resolutions
+ * have no foreign key to conversations). Active chats (archived_at NULL) are never touched.
+ */
+async function deleteExpiredArchivedChats(pool, now) {
+  const out = await deleteConversationsWhere(
+    pool,
+    `archived_at IS NOT NULL AND COALESCE(expires_at, DATE_ADD(archived_at, INTERVAL ? DAY)) < COALESCE(?, NOW())`,
+    [ARCHIVE_EXPIRY_DAYS, cutoffParam(now)],
+  );
+  console.log(`[maintenance] archived chats: deleted ${out.conversations} conversations, ${out.messages} messages, ${out.resolutions} resolutions`);
+  return out;
+}
+
+// A deleted chat stays restorable for this long.
+const DELETED_CHAT_RETENTION_DAYS = 1;
+
+async function purgeDeletedChats(pool, now) {
+  const out = await deleteConversationsWhere(
+    pool,
+    'deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)',
+    [cutoffParam(now), DELETED_CHAT_RETENTION_DAYS],
+  );
+  console.log(`[maintenance] deleted chats: purged ${out.conversations} conversations, ${out.messages} messages, ${out.resolutions} resolutions`);
+  return out;
 }
 
 /**
@@ -166,6 +182,23 @@ async function purgeSoftDeletedWorkouts(pool, now) {
   return out;
 }
 
+/** Hard-deletes food entries, custom foods and pins soft-deleted more than 30 days ago, with their child rows. */
+async function purgeSoftDeletedNutrition(pool, now) {
+  const cutoff = cutoffParam(now);
+  const expired = 'deleted_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)';
+  const params = [cutoff, SOFT_DELETE_RETENTION_DAYS];
+  const purge = async (sql) => (await pool.query(sql, params))[0].affectedRows;
+  // Children go first, so an interrupted run leaves no orphans behind.
+  await purge(`DELETE i FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${expired}`);
+  const entries = await purge(`DELETE FROM food_entries WHERE ${expired}`);
+  await purge(`DELETE i FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${expired}`);
+  await purge(`DELETE s FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${expired}`);
+  const customFoods = await purge(`DELETE FROM custom_foods WHERE ${expired}`);
+  const pins = await purge(`DELETE FROM food_pins WHERE ${expired}`);
+  console.log(`[maintenance] soft-deleted nutrition: purged ${entries} entries, ${customFoods} custom foods, ${pins} pins`);
+  return { entries, customFoods, pins };
+}
+
 // Public API request IDs only need to outlive a client's retry window.
 const API_REQUEST_ID_RETENTION_DAYS = 7;
 
@@ -177,6 +210,19 @@ async function purgeOldApiRequestIds(pool, now) {
   );
   console.log(`[maintenance] api request ids: deleted ${result.affectedRows} rows older than ${API_REQUEST_ID_RETENTION_DAYS} days`);
   return { apiRequestIds: result.affectedRows };
+}
+
+// Applied proposal plans are kept for repeat detection and Undo, then dropped.
+const APPLIED_PLAN_RETENTION_DAYS = 30;
+
+/** Deletes applied proposal plans older than the retention window. */
+async function purgeOldAppliedPlans(pool, now) {
+  const [result] = await pool.query(
+    'DELETE FROM applied_plans WHERE applied_at < DATE_SUB(COALESCE(?, NOW()), INTERVAL ? DAY)',
+    [cutoffParam(now), APPLIED_PLAN_RETENTION_DAYS],
+  );
+  console.log(`[maintenance] applied plans: deleted ${result.affectedRows} rows older than ${APPLIED_PLAN_RETENTION_DAYS} days`);
+  return { appliedPlans: result.affectedRows };
 }
 
 // A workout left running this long is finished automatically (services/workouts/sessions.ts applies
@@ -204,6 +250,7 @@ async function autoFinishForgottenWorkouts(pool, now) {
 
 const JOBS = [
   ['deleteExpiredArchivedChats', deleteExpiredArchivedChats],
+  ['purgeDeletedChats', purgeDeletedChats],
   ['purgeExpiredTokens', purgeExpiredTokens],
   ['purgeExpiredSessions', purgeExpiredSessions],
   ['purgeExpiredPendingGoogleSignups', purgeExpiredPendingGoogleSignups],
@@ -211,8 +258,10 @@ const JOBS = [
   ['redactChatImages', redactChatImages],
   ['failStaleAssistantRuns', failStaleAssistantRuns],
   ['purgeSoftDeletedWorkouts', purgeSoftDeletedWorkouts],
+  ['purgeSoftDeletedNutrition', purgeSoftDeletedNutrition],
   ['autoFinishForgottenWorkouts', autoFinishForgottenWorkouts],
   ['purgeOldApiRequestIds', purgeOldApiRequestIds],
+  ['purgeOldAppliedPlans', purgeOldAppliedPlans],
 ];
 
 /** Runs every job in order and returns one { name, ok, result | error } entry per job. */
@@ -250,4 +299,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { deleteExpiredArchivedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, autoFinishForgottenWorkouts, purgeOldApiRequestIds, runAll, JOBS };
+module.exports = { deleteExpiredArchivedChats, purgeDeletedChats, purgeExpiredTokens, purgeExpiredSessions, purgeExpiredPendingGoogleSignups, purgeExpiredEmailTokens, redactChatImages, failStaleAssistantRuns, purgeSoftDeletedWorkouts, purgeSoftDeletedNutrition, autoFinishForgottenWorkouts, purgeOldApiRequestIds, purgeOldAppliedPlans, runAll, JOBS };

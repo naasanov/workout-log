@@ -8,6 +8,8 @@ import pool from '../database';
 import handleSqlError from '../utils/handleSqlError';
 import { external } from '../services/external';
 import { resolveBaseUrl } from '../utils/publicBaseUrl';
+import { parseBody, ValidationError } from '../utils/validate';
+import * as conversations from '../services/conversations/store';
 
 const router = Router();
 router.use(authenticateToken);
@@ -39,7 +41,9 @@ const feedbackSchema = z.object({
     .default(''),
   // Set when launched from an agent chat; the id must be a positive integer.
   chatId: z.number().int('Invalid chat id.').positive('Invalid chat id.').optional(),
-  // #296: same explicit-message convention as above — parsed.error.issues[0]
+  // Attaches that chat: its id and a short text excerpt go into the issue. Must be the caller's.
+  conversation_id: z.number().int('Invalid chat id.').positive('Invalid chat id.').optional(),
+  // #296: same explicit-message convention as above; the first issue's message
   // is returned verbatim in the 400 body and shown to the user.
   attachments: z
     .array(
@@ -52,7 +56,7 @@ const feedbackSchema = z.object({
     )
     .max(MAX_ATTACHMENTS, 'You can attach up to 3 images.')
     .optional(),
-}).refine((val) => val.chatId !== undefined || val.message.length > 0, {
+}).refine((val) => val.chatId !== undefined || val.conversation_id !== undefined || val.message.length > 0, {
   message: 'Please add a message.',
   path: ['message'],
 });
@@ -79,6 +83,44 @@ export function submitterTag(submitterEmail: string): string {
 
 type AttachmentRow = { token: string };
 
+const EXCERPT_MESSAGES = 4;
+const EXCERPT_LINE_MAX = 300;
+
+/** One line of chat text fit for a public issue: no images, data URLs or email addresses. */
+function excerptLine(text: string): string {
+  return text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/data:\S+/g, '')
+    .replace(/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi, '[email]')
+    .replace(/`{3,}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, EXCERPT_LINE_MAX);
+}
+
+/**
+ * The last few messages' text and the confirmed proposals, fenced so nothing in it renders or
+ * mentions anyone. Null when the chat is not the caller's.
+ */
+async function buildChatExcerpt(userUuid: string, conversationId: number): Promise<string | null> {
+  const found = await conversations.getConversation(userUuid, conversationId);
+  if (!found) return null;
+  const messages = found.messages
+    .map((m) => ({
+      role: m.role === 'user' ? 'User' : 'Assistant',
+      text: excerptLine(m.parts.filter((p) => p?.type === 'text').map((p) => p.text).join(' ')),
+    }))
+    .filter((m) => m.text)
+    .slice(-EXCERPT_MESSAGES)
+    .map((m) => `${m.role}: ${m.text}`);
+  const confirmed = (await conversations.getResolutions(conversationId))
+    .filter((r) => r.status === 'confirmed' && r.display_name)
+    .slice(-10)
+    .map((r) => `Confirmed: ${excerptLine(r.display_name!)}`);
+  const lines = [...messages, ...confirmed];
+  return lines.length > 0 ? `**Chat excerpt**\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\`` : '';
+}
+
 /**
  * Build the GitHub issue title: `[submitter][category][tool] excerpt`.
  * `submitterEmail` is the local part before '@' only — the repo is public,
@@ -86,9 +128,10 @@ type AttachmentRow = { token: string };
  * submitter's email couldn't be resolved. Newlines in the message are
  * flattened to spaces and anything past 60 characters is truncated with '...'.
  */
-export function buildIssueTitle(body: Pick<FeedbackBody, 'category' | 'tool' | 'message'> & { chatId?: number }, submitterEmail: string): string {
-  const excerpt = body.message === '' && body.chatId !== undefined
-    ? `Chat #${body.chatId} feedback`
+export function buildIssueTitle(body: Pick<FeedbackBody, 'category' | 'tool' | 'message'> & { chatId?: number; conversation_id?: number }, submitterEmail: string): string {
+  const chatId = body.conversation_id ?? body.chatId;
+  const excerpt = body.message === '' && chatId !== undefined
+    ? `Chat #${chatId} feedback`
     : body.message.slice(0, 60).replace(/\n/g, ' ');
   const categoryLabel = body.category ?? 'other';
   const tool = body.tool ?? 'other';
@@ -112,6 +155,7 @@ async function createGithubIssue(
   submitterEmail: string,
   attachmentRows: AttachmentRow[],
   baseUrl: string,
+  chatExcerpt: string,
 ): Promise<GithubIssueResult> {
   if (!external().github.isConfigured()) return { ok: true };
 
@@ -131,13 +175,14 @@ async function createGithubIssue(
       attachmentSection += `\n\n${links.join('\n\n')}`;
     }
 
-    const chatLine = body.chatId !== undefined ? `**Chat ID:** ${body.chatId}\n` : '';
+    const chatId = body.conversation_id ?? body.chatId;
+    const chatLine = chatId !== undefined ? `**Chat ID:** ${chatId}\n` : '';
     const issueBody =
       `**Category:** ${categoryLabel}\n` +
       `**Tool:** ${tool}\n` +
       chatLine +
       `**Submitted by:** ${submitterTag(submitterEmail)}\n\n` +
-      `---\n\n${body.message}${attachmentSection}`;
+      `---\n\n${body.message}${attachmentSection}${chatExcerpt ? `\n\n${chatExcerpt}` : ''}`;
 
     const issue = await external().github.createIssue({
       repo,
@@ -175,14 +220,27 @@ async function createGithubIssue(
 router.post('/', async (req, res): Promise<any> => {
   const { uuid }: User = res.locals.user;
 
-  const parsed = feedbackSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res
-      .status(400)
-      .json({ message: parsed.error.issues[0]?.message ?? 'Invalid request body' });
+  let body: FeedbackBody;
+  try {
+    body = parseBody(feedbackSchema, req);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    // The client shows `message` as is, so it stays the schema's own sentence.
+    return res.status(400).json({ message: Object.values(error.fieldErrors)[0], fieldErrors: error.fieldErrors });
   }
 
-  const { category, tool, message, attachments } = parsed.data;
+  const { category, tool, message, attachments, conversation_id } = body;
+
+  let chatExcerpt = '';
+  if (conversation_id !== undefined) {
+    try {
+      const excerpt = await buildChatExcerpt(uuid, conversation_id);
+      if (excerpt === null) return res.status(404).json({ message: `Conversation ${conversation_id} not found` });
+      chatExcerpt = excerpt;
+    } catch (error) {
+      return handleSqlError(error, res);
+    }
+  }
 
   // Always insert into the DB (record + fallback)
   let feedbackId: number;
@@ -232,7 +290,7 @@ router.post('/', async (req, res): Promise<any> => {
   // happens next: a GitHub failure never rolls them back, so a retry after
   // an error just creates a new row with issue_number left NULL.
   const issueResult = await createGithubIssue(
-    feedbackId, parsed.data, submitterEmail, attachmentRows, resolveBaseUrl(req),
+    feedbackId, body, submitterEmail, attachmentRows, resolveBaseUrl(req), chatExcerpt,
   );
   if (!issueResult.ok) {
     return res.status(502).json({

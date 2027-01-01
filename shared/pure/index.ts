@@ -6,3 +6,6 @@ export * from './macros';
 export * from './deletedUser';
 export * from './limits';
 export * from './recordRule';
+export * from './nutritionChecks';
+export * from './nutritionTargets';
+export * from './recipePortions';

@@ -1,5 +1,6 @@
 // Real implementations: thin adapters over the existing clients, with unchanged behavior.
 import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
 import { searchUsdaOrOff, fetchUsdaPortions, lookupBarcodeFromOff } from '../nutrition/providers';
 import { isFatSecretConfiguredLive, callApiLive } from '../nutrition/fatsecret';
 import { fetchMenuDayLive, fetchRecipeLive } from '../nutrition/unc/scrape';
@@ -175,6 +176,18 @@ export const realExternals: Externals = {
   llm: {
     languageModel: (modelId) => openai(modelId),
     webSearchTool: () => openai.tools.webSearch(),
+  },
+  titles: {
+    async generate({ model, transcript }) {
+      const { text, usage } = await generateText({
+        model: openai(model),
+        system: 'Write a title of at most six words for this chat, such as "Logged lunch and dinner". Reply with the title only, no quotes.',
+        prompt: transcript,
+        providerOptions: { openai: { reasoningEffort: 'none' } },
+        abortSignal: AbortSignal.timeout(15_000),
+      });
+      return { title: text, inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 };
+    },
   },
   food: {
     searchUsdaOrOff,

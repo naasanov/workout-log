@@ -14,7 +14,7 @@ import { assembleTools, ToolContext, ToolModule, readToolModules } from './tools
 import { nutritionTools } from './tools/nutrition';
 import { mutationTools } from './tools/mutations';
 import { reportTokenUsage } from './tokenEstimate';
-import { trimHistoryForReplay } from './history';
+import { trimHistoryForReplay, settleToolCalls, dataPartToText, isStopped, STOP_NOTE } from './history';
 
 /**
  * Every domain's tools, merged per-request by assembleTools: nutrition's
@@ -273,7 +273,13 @@ export async function streamChat({
   const modelMessages: ModelMessage[] = [];
   for (let i = 0; i < trimmedMessages.length; i++) {
     const message = trimmedMessages[i];
-    modelMessages.push(...(await convertToModelMessages([message])));
+    const replayable = message?.role === 'assistant' && Array.isArray(message.parts)
+      ? { ...message, parts: settleToolCalls(message.parts) }
+      : message;
+    modelMessages.push(...(await convertToModelMessages([replayable], { convertDataPart: dataPartToText })));
+    if (message?.role === 'assistant' && isStopped(message)) {
+      modelMessages.push({ role: 'user', content: [{ type: 'text', text: STOP_NOTE }] });
+    }
 
     const barcodeAttachments = findBarcodeAttachments(message);
     if (barcodeAttachments.length > 0) {

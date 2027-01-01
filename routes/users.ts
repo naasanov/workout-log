@@ -16,6 +16,8 @@ import { hasFreshReauth } from "../services/auth/google";
 import { buildExport, deleteAccount } from "../services/auth/accountData";
 import { isValidTimeZone } from "../services/time/userToday";
 import { getUnitSettings, updateUnitSettings, weightUnitSchema } from "../services/units";
+import { getAgentInstructions, setAgentInstructions } from "../services/users/agentInstructions";
+import { getBio, putBio } from "../services/nutrition/bio";
 
 const router = Router();
 router.use(authenticateToken);
@@ -50,18 +52,14 @@ router.put('/tab-preferences', async (req, res): Promise<any> => {
 // prompt (see services/agent/prompt/userInstructions.ts).
 router.get('/agent-instructions', async (req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;
-    let data: RowDataPacket;
+    let instructions: string | null;
     try {
-        [[data]] = await pool.query<RowDataPacket[]>(`
-            SELECT agent_instructions
-            FROM users
-            WHERE user_uuid = UUID_TO_BIN(?);
-        `, [uuid]);
+        instructions = await getAgentInstructions(uuid);
     } catch (error) {
         return handleSqlError(error, res);
     }
     return res.status(200).json({
-        data: { instructions: data?.agent_instructions ?? null },
+        data: { instructions },
         message: "Successfully retrieved agent instructions",
     });
 });
@@ -72,15 +70,10 @@ router.put('/agent-instructions', async (req, res): Promise<any> => {
     if (!parsed.success) {
         return res.status(400).json({ message: parsed.error.issues[0]?.message ?? 'Invalid request body' });
     }
-    // A trimmed-empty value (blank or whitespace-only) is stored as NULL,
-    // meaning no instructions are set, rather than an empty string.
-    const instructions = parsed.data.instructions.length > 0 ? parsed.data.instructions : null;
+    // A blank or whitespace-only value is stored as NULL, meaning no instructions are set.
+    let instructions: string | null;
     try {
-        await pool.query<ResultSetHeader>(`
-            UPDATE users
-            SET agent_instructions = ?
-            WHERE user_uuid = UUID_TO_BIN(?);
-        `, [instructions, uuid]);
+        instructions = await setAgentInstructions(uuid, parsed.data.instructions);
     } catch (error) {
         return handleSqlError(error, res);
     }
@@ -123,6 +116,81 @@ router.put('/units', async (req, res): Promise<any> => {
     try {
         const data = await updateUnitSettings(uuid, changes);
         return res.status(200).json({ data, message: "Units saved" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
+const MIN_AGE = 13;
+const MAX_AGE = 120;
+const bioSchema = z.object({
+    height_cm: z.number({ error: 'Height must be a number' })
+        .min(50, 'Height must be at least 50 cm').max(272, 'Height must be at most 272 cm').nullable().optional(),
+    gender: z.enum(['male', 'female', 'other'], { error: 'Gender must be male, female or other' }).nullable().optional(),
+    birth_year: z.number({ error: 'Birth year must be a number' }).int('Birth year must be a whole year')
+        .refine(year => {
+            const age = new Date().getUTCFullYear() - year;
+            return age >= MIN_AGE && age <= MAX_AGE;
+        }, `Birth year must give an age from ${MIN_AGE} to ${MAX_AGE}`)
+        .nullable().optional(),
+}).strict();
+
+router.get('/bio', async (_req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    try {
+        const data = await getBio(uuid);
+        return res.status(200).json({ data, message: "Successfully retrieved bio" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
+// Merge semantics. Weight is read only here: changing it logs a weigh-in through /api/body-weight.
+router.put('/bio', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const changes = parseBody(bioSchema, req);
+    try {
+        const data = await putBio(uuid, changes);
+        return res.status(200).json({ data, message: "Bio saved" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
+const whatsNewSchema = z.object({
+    last_seen: z.iso.date('must be a YYYY-MM-DD date'),
+});
+
+async function readWhatsNewSeen(uuid: string): Promise<string | null> {
+    const [[row]] = await pool.query<RowDataPacket[]>(
+        "SELECT DATE_FORMAT(whats_new_seen_at, '%Y-%m-%d') AS lastSeen FROM users WHERE user_uuid = UUID_TO_BIN(?);",
+        [uuid],
+    );
+    return row?.lastSeen ?? null;
+}
+
+// The date of the newest What's New entry the user has seen, shared by all their devices.
+router.get('/whats-new', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    try {
+        const data = { last_seen: await readWhatsNewSeen(uuid) };
+        return res.status(200).json({ data, message: "Successfully retrieved What's New state" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
+router.put('/whats-new', async (req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    const { last_seen } = parseBody(whatsNewSchema, req);
+    try {
+        await pool.query<ResultSetHeader>(
+            `UPDATE users SET whats_new_seen_at = GREATEST(COALESCE(whats_new_seen_at, ?), ?)
+             WHERE user_uuid = UUID_TO_BIN(?);`,
+            [last_seen, last_seen, uuid],
+        );
+        const data = { last_seen: await readWhatsNewSeen(uuid) };
+        return res.status(200).json({ data, message: "What's New marked as seen" });
     } catch (error) {
         return handleSqlError(error, res);
     }

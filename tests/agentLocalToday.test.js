@@ -133,14 +133,14 @@ test('POST /api/chat today validation (#369)', async (t) => {
     const user = await createUser();
     const { status, body } = await post('/', user, { messages: [], today: 'not-a-date' });
     assert.equal(status, 400);
-    assert.equal(body.message, 'today must be a YYYY-MM-DD date string');
+    assert.deepEqual(Object.keys(body.fieldErrors), ['today']);
   });
 
   await t.test('rejects a non-string today', async () => {
     const user = await createUser();
     const { status, body } = await post('/', user, { messages: [], today: 20260917 });
     assert.equal(status, 400);
-    assert.equal(body.message, 'today must be a YYYY-MM-DD date string');
+    assert.deepEqual(Object.keys(body.fieldErrors), ['today']);
   });
 
   await t.test('a well-formed today alongside a malformed context still fails on context', async () => {
@@ -151,7 +151,7 @@ test('POST /api/chat today validation (#369)', async (t) => {
       context: { selectedDate: 'not-a-date' },
     });
     assert.equal(status, 400);
-    assert.equal(body.message, 'context must describe { tab?, selectedDate?, focusedResource? }');
+    assert.deepEqual(Object.keys(body.fieldErrors), ['context.selectedDate']);
   });
 
   await t.test('rejects a malformed or non-string localTime', async () => {
@@ -159,7 +159,7 @@ test('POST /api/chat today validation (#369)', async (t) => {
     for (const localTime of ['25:00', '1:05', '13:5', 'noon', 1305]) {
       const { status, body } = await post('/', user, { messages: [], localTime });
       assert.equal(status, 400, String(localTime));
-      assert.equal(body.message, 'localTime must be an HH:mm 24-hour time string');
+      assert.deepEqual(Object.keys(body.fieldErrors), ['localTime']);
     }
   });
 
@@ -171,6 +171,6 @@ test('POST /api/chat today validation (#369)', async (t) => {
       context: { selectedDate: 'not-a-date' },
     });
     assert.equal(status, 400);
-    assert.equal(body.message, 'context must describe { tab?, selectedDate?, focusedResource? }');
+    assert.deepEqual(Object.keys(body.fieldErrors), ['context.selectedDate']);
   });
 });

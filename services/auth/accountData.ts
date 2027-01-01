@@ -33,7 +33,7 @@ export async function deleteAccount(uuid: string): Promise<void> {
       [uuid],
     );
     for (const table of [
-      'feedback', 'nutrition_goals', 'habit_tallies', 'chat_messages', 'proposal_resolutions',
+      'feedback', 'food_pins', 'food_pin_dismissals', 'nutrition_goals', 'habit_tallies', 'chat_messages', 'proposal_resolutions',
       'conversations', 'body_weight', 'api_keys',
     ]) {
       await conn.query(`DELETE FROM ${table} WHERE ${byUser}`, [uuid]);
@@ -68,7 +68,7 @@ async function rows(sql: string, uuid: string): Promise<RowDataPacket[]> {
 export async function buildExport(uuid: string) {
   const [user] = await rows(
     `SELECT email, created_at AS createdAt, time_zone AS timeZone, body_weight_unit AS bodyWeightUnit,
-            lift_unit AS liftUnit, agent_instructions AS agentInstructions, invite_code AS inviteCode,
+            lift_unit AS liftUnit, height_cm AS heightCm, gender, birth_year AS birthYear, agent_instructions AS agentInstructions, invite_code AS inviteCode,
             unc_dining_enabled AS uncDiningEnabled
      FROM users WHERE ${byUser}`,
     uuid,
@@ -171,7 +171,7 @@ export async function buildExport(uuid: string) {
     `SELECT id, DATE_FORMAT(date, '%Y-%m-%d') AS date, logged_at AS loggedAt, meal, name, source, calories,
             protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG, sugar_g AS sugarG,
             sodium_mg AS sodiumMg, barcode, from_custom_food_id AS fromCustomFoodId
-     FROM food_entries WHERE ${byUser} ORDER BY date, id`,
+     FROM food_entries WHERE ${byUser} AND deleted_at IS NULL ORDER BY date, id`,
     uuid,
   );
   const ingredientColumns = `i.name, i.grams, i.source, i.source_ref AS sourceRef, i.calories,
@@ -180,32 +180,39 @@ export async function buildExport(uuid: string) {
             i.serving_label AS servingLabel`;
   const entryIngredients = await rows(
     `SELECT i.entry_id AS parentId, ${ingredientColumns}
-     FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${byUser} ORDER BY i.id`,
+     FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${byUser} AND e.deleted_at IS NULL ORDER BY i.id`,
     uuid,
   );
   const foods = await rows(
     `SELECT id, kind, status, name, notes, total_grams AS totalGrams, calories, protein_g AS proteinG,
             carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG, sugar_g AS sugarG, sodium_mg AS sodiumMg,
             created_at AS createdAt, updated_at AS updatedAt
-     FROM custom_foods WHERE ${byUser} ORDER BY id`,
+     FROM custom_foods WHERE ${byUser} AND deleted_at IS NULL ORDER BY id`,
     uuid,
   );
   const foodIngredients = await rows(
     `SELECT i.custom_food_id AS parentId, ${ingredientColumns}
-     FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${byUser} ORDER BY i.id`,
+     FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${byUser} AND f.deleted_at IS NULL ORDER BY i.id`,
     uuid,
   );
   const servings = await rows(
     `SELECT s.custom_food_id AS parentId, s.label, s.def_type AS defType, s.def_value AS defValue, s.grams,
             s.sort_order AS sortOrder
-     FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${byUser} ORDER BY s.sort_order, s.id`,
+     FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${byUser} AND f.deleted_at IS NULL ORDER BY s.sort_order, s.id`,
     uuid,
   );
   const [goals] = await rows(
-    `SELECT calories, protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG
+    `SELECT calories, protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, fiber_g AS fiberG,
+            sugar_g AS sugarG, sodium_mg AS sodiumMg
      FROM nutrition_goals WHERE ${byUser}`,
     uuid,
   );
+  const pins = await rows(
+    `SELECT name, ingredients, pinned_meal AS pinnedMeal, last_meal AS lastMeal, position, created_at AS createdAt
+     FROM food_pins WHERE ${byUser} AND deleted_at IS NULL ORDER BY position, id`,
+    uuid,
+  );
+  const pinDismissals = await rows(`SELECT name FROM food_pin_dismissals WHERE ${byUser} ORDER BY name`, uuid);
 
   const habits = await rows(
     `SELECT name, ordering, ignore_empty_days AS ignoreEmptyDays, created_at AS createdAt
@@ -279,6 +286,9 @@ export async function buildExport(uuid: string) {
         timeZone: user?.timeZone ?? null,
         bodyWeightUnit: user?.bodyWeightUnit,
         liftUnit: user?.liftUnit,
+        heightCm: user?.heightCm ?? null,
+        gender: user?.gender ?? null,
+        birthYear: user?.birthYear ?? null,
         agentInstructions: user?.agentInstructions ?? null,
         uncDiningEnabled: Boolean(user?.uncDiningEnabled),
         tabPreferences: tabs ? { enabledTabs: tabs.enabledTabs, knownTabs: tabs.knownTabs } : null,
@@ -289,6 +299,8 @@ export async function buildExport(uuid: string) {
     bodyWeight,
     nutrition: {
       goals: goals ?? null,
+      pins: pins.map((p) => ({ ...p, ingredients: parseJson(p.ingredients) })),
+      dismissedPinSuggestions: pinDismissals.map((d) => d.name),
       entries: entries.map(({ id, ...e }) => ({ ...e, ingredients: ingredientsByEntry.get(id) ?? [] })),
       customFoods: foods.map(({ id, ...f }) => ({
         ...f,

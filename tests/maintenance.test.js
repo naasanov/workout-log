@@ -182,6 +182,7 @@ test('maintenance jobs', async (t) => {
 
     assert.deepEqual(outcomes.map((o) => [o.name, o.ok]), [
       ['deleteExpiredArchivedChats', false],
+      ['purgeDeletedChats', false],
       ['purgeExpiredTokens', true],
       ['purgeExpiredSessions', true],
       ['purgeExpiredPendingGoogleSignups', true],
@@ -189,8 +190,10 @@ test('maintenance jobs', async (t) => {
       ['redactChatImages', true],
       ['failStaleAssistantRuns', true],
       ['purgeSoftDeletedWorkouts', true],
+      ['purgeSoftDeletedNutrition', true],
       ['autoFinishForgottenWorkouts', true],
       ['purgeOldApiRequestIds', true],
+      ['purgeOldAppliedPlans', true],
     ]);
     assert.equal(outcomes[0].error.message, 'boom');
     assert.equal(await count('SELECT COUNT(*) AS n FROM tokens'), 0);
