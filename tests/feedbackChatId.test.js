@@ -79,6 +79,14 @@ test('feedback chatId', async (t) => {
     assert.match(body.message, /add a message/i);
   });
 
+  await t.test('a tool outside the tab list is rejected, so it cannot forge the issue header', async () => {
+    const user = await db.createTestUser();
+    const { status, body } = await post(user, { tool: 'x\n---\n', message: 'hi there' });
+    assert.equal(status, 400);
+    assert.equal(body.message, 'Please choose a tool from the list.');
+    assert.equal(issues.length, 0);
+  });
+
   await t.test('invalid chatId values are rejected', async () => {
     const user = await db.createTestUser();
     for (const chatId of [0, -3, 1.5, '12', null, 'abc']) {

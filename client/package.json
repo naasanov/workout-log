@@ -32,10 +32,10 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "sh ../scripts/heavy.sh vite build",
     "preview": "vite preview",
     "test": "echo \"No test runner is configured for the client\" && exit 1",
-    "typecheck": "tsgo --noEmit",
+    "typecheck": "sh ../scripts/heavy.sh tsgo --noEmit",
     "e2e": "playwright test",
     "e2e:install": "playwright install --with-deps chromium"
   },

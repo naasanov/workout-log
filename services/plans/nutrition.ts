@@ -206,6 +206,7 @@ export const nutrition: Area = {
         {
             table: 'custom_foods', pk: 'id', order: 100, softDelete: true, ownerColumn: 'user_uuid',
             selects: owned('custom_foods'), floats: [...NUTRIENTS, 'total_grams', 'batch_grams'],
+            autoUpdated: 'updated_at',
         },
         {
             table: 'custom_food_ingredients', pk: 'id', order: 101, softDelete: false, ownedBy: 'custom_food_id',

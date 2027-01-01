@@ -178,8 +178,9 @@ async function reinsert(uuid: string, spec: TableSpec, row: Row): Promise<void> 
 async function restoreColumns(uuid: string, spec: TableSpec, change: Change): Promise<void> {
     const columns = Object.keys(change.before!);
     const where = spec.singleton ? 'user_uuid = UUID_TO_BIN(?)' : `${spec.pk} = ?`;
+    const kept = spec.autoUpdated && !columns.includes(spec.autoUpdated) ? `, ${spec.autoUpdated} = ${spec.autoUpdated}` : '';
     await pool.query(
-        `UPDATE ${spec.table} SET ${columns.map(c => `\`${c}\` = ?`).join(', ')} WHERE ${where}`,
+        `UPDATE ${spec.table} SET ${columns.map(c => `\`${c}\` = ?`).join(', ')}${kept} WHERE ${where}`,
         [...columns.map(c => sqlValue(change.before![c])), spec.singleton ? uuid : change.id],
     );
 }

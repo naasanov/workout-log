@@ -1,12 +1,6 @@
-// Covers the self-hosted feedback-attachment flow (#358): screenshots are
-// saved in feedback_attachments and served back publicly by an unguessable
-// token, instead of being committed to a GitHub branch the token can't write
-// to. Exercises real HTTP requests through the actual routers against a real
-// MySQL schema (see scripts/testDb.js) rather than mocking pool.query.
-//
-// Mounts routes/feedbackAttachments.ts ahead of routes/feedback.ts, same
-// order as index.ts, so the public route is reachable before
-// authenticateToken (installed by feedback.ts's router.use) ever runs.
+// Covers feedback screenshot storage: attachments are saved in feedback_attachments
+// and no public URL serves them. Runs real HTTP requests through the feedback
+// router against a real MySQL schema (see scripts/testDb.js), without mocks.
 //
 // Requires a reachable database. If none is reachable, every test here is
 // skipped (not failed) so `pnpm test` still passes without Docker running.
@@ -25,13 +19,9 @@ const PNG_DATA_URL =
 async function startFeedbackServer() {
   const express = require('express');
   const feedback = db.requireTs('routes/feedback.ts').default;
-  const feedbackAttachments = db.requireTs('routes/feedbackAttachments.ts').default;
 
   const app = express();
   app.use(express.json({ limit: '10mb' }));
-  // Mirrors index.ts: the public router is mounted ahead of the
-  // authenticated one so its route wins the match before auth runs.
-  app.use('/api/feedback/attachments', feedbackAttachments);
   app.use('/api/feedback', feedback);
 
   const server = app.listen(0);
@@ -49,7 +39,7 @@ async function submitFeedback(baseUrl, user, body) {
   return { status: res.status, body: await res.json() };
 }
 
-test('feedback attachment self-hosting', async (t) => {
+test('feedback attachment storage', async (t) => {
   const available = await db.isDbReachable();
   if (!available) {
     t.skip('No reachable database on 127.0.0.1:3307. Start it with: docker compose up -d, then pnpm run db:setup (see scripts/testDb.js).');
@@ -92,7 +82,7 @@ test('feedback attachment self-hosting', async (t) => {
     assert.equal(rows[0].mime_type, 'image/png');
   });
 
-  await t.test('GET /attachments/:token returns the identical bytes and content type without auth', async () => {
+  await t.test('a stored token URL does not return the image', async () => {
     const user = await db.createTestUser();
     await submitFeedback(baseUrl, user, {
       message: 'Screenshot attached.',
@@ -108,32 +98,13 @@ test('feedback attachment self-hosting', async (t) => {
       [user.uuid],
     );
 
-    // Deliberately no Authorization header: GitHub's image proxy fetches this unauthenticated.
-    const res = await fetch(`${baseUrl}/api/feedback/attachments/${row.public_token}`);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'image/png');
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
-    assert.match(res.headers.get('cache-control') ?? '', /immutable/);
+    const url = `${baseUrl}/api/feedback/attachments/${row.public_token}`;
+    const anonymous = await fetch(url);
+    assert.equal(anonymous.status, 401);
+    assert.doesNotMatch(anonymous.headers.get('content-type') ?? '', /^image\//);
 
-    const expectedBytes = Buffer.from(PNG_DATA_URL.slice(PNG_DATA_URL.indexOf(',') + 1), 'base64');
-    const actualBytes = Buffer.from(await res.arrayBuffer());
-    assert.ok(actualBytes.equals(expectedBytes));
-  });
-
-  await t.test('GET /attachments/:token 404s for a well-formed but unknown token', async () => {
-    const res = await fetch(`${baseUrl}/api/feedback/attachments/${'a'.repeat(32)}`);
-    assert.equal(res.status, 404);
-  });
-
-  await t.test('GET /attachments/:token 404s for a malformed token', async () => {
-    const tooShort = await fetch(`${baseUrl}/api/feedback/attachments/abc123`);
-    assert.equal(tooShort.status, 404);
-
-    const notHex = await fetch(`${baseUrl}/api/feedback/attachments/${'z'.repeat(32)}`);
-    assert.equal(notHex.status, 404);
-
-    const pathTraversal = await fetch(`${baseUrl}/api/feedback/attachments/${encodeURIComponent('../auth')}`);
-    assert.equal(pathTraversal.status, 404);
+    const signedIn = await fetch(url, { headers: user.authHeader() });
+    assert.equal(signedIn.status, 404);
   });
 
   await t.test('other /api/feedback routes still require auth', async () => {

@@ -500,6 +500,10 @@ test('proposal plans', async (t) => {
     ];
     for (const [operation, summary] of summaries) assert.equal((await roundTrip(user, [operation])).summary, summary);
 
+    // An old recipe keeps its place in the list, which updated_at orders.
+    await pool.query("UPDATE custom_foods SET updated_at = '2024-01-01' WHERE id = ?", [ids.chili]);
+    await roundTrip(user, [{ op: 'delete', entity: 'custom_food', id: ids.chili }]);
+
     const fresh = await db.createTestUser();
     await roundTrip(fresh, [{ op: 'update', entity: 'nutrition_goals', calories: 1800 }]);
   });

@@ -489,7 +489,7 @@ test('chat history', async (t) => {
 
   // ---- feedback ----
 
-  await t.test('feedback carries the chat id and a text-only excerpt, for the owner of the chat only', async () => {
+  await t.test('feedback carries the chat id but none of its text, for the owner of the chat only', async () => {
     const user = await db.createTestUser({ email: 'sam@example.com' });
     const stranger = await db.createTestUser();
     const id = await store.createConversation(user.uuid);
@@ -503,8 +503,7 @@ test('chat history', async (t) => {
     assert.equal((await call(user, 'POST', '', { conversation_id: id }, root)).status, 200);
     const [issue] = fakes.fakeGithubIssues;
     assert.match(issue.title, new RegExp(`Chat #${id} feedback`));
-    assert.match(issue.body, new RegExp(`\\*\\*Chat ID:\\*\\* ${id}`));
-    assert.match(issue.body, /```text\nUser: mail me at \[email\] @someone\nAssistant: Logged it\nConfirmed: Logged iced latte, 180 kcal\n```/);
-    assert.doesNotMatch(issue.body, /example\.com|base64/);
+    assert.ok(issue.body.includes(`**Chat ID:** ${id}\n`));
+    for (const secret of ['sam@example.com', 'mail me', 'Logged', 'base64']) assert.ok(!issue.body.includes(secret), secret);
   });
 });

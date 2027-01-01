@@ -30,3 +30,4 @@ This repo is public: no secrets, emails, user data or private ops details. Perso
 - [Workout record cache](workout-record-cache.md) — variation numbers are a cache of the best point; change points, then recalculate
 - [Run verify detached](run-verify-detached-to-file.md) — verify can exceed 10 min under contention; log to a file and read the TAP summary
 - [Box test DB and overhaul migrations](box-test-db-shared-with-overhaul.md) — test schemas are per checkout; 22 admin usage tests fail on a schema with overhaul migration 033
+- [Feedback issue header is trust data](feedback-issue-header-is-trust-data.md) — public issues: no personal details, no free strings above ---

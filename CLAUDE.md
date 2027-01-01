@@ -39,6 +39,7 @@ because the hand-rolled equivalents are several times slower.
 | `pnpm test` | Full server suite, ~500 tests |
 | `pnpm run test:file tests/foo.test.js` | One test file, the usual inner loop |
 | `pnpm run verify` | Both typechecks plus the full suite; the pre-commit gate |
+| `pnpm run build` | Server build (the client has its own). On the factory box builds and typechecks queue for a shared lock (`scripts/heavy.sh`), so run them in the background |
 
 **Use `tsgo`, not `tsc`, for type checking.** It comes from the `@typescript/native-preview`
 dependency and is roughly 2x faster on the server and 6x on the client. `pnpm run build` still

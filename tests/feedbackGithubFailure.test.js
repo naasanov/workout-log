@@ -104,10 +104,17 @@ test('feedback GitHub issue creation failure', async (t) => {
 
   await t.test('GitHub success -> 200, issue_number recorded on the feedback row', async () => {
     process.env.GITHUB_TOKEN = 'valid-test-token';
-    githubHandler = async () => new Response(JSON.stringify({ number: 4242 }), { status: 201 });
+    let sent;
+    githubHandler = async (url, init) => {
+      sent = JSON.parse(init.body);
+      return new Response(JSON.stringify({ number: 4242 }), { status: 201 });
+    };
 
     const user = await db.createTestUser();
-    const { status, body } = await submitFeedback(baseUrl, user, { message: 'This works great!' });
+    const { status, body } = await submitFeedback(baseUrl, user, {
+      message: 'This works great!',
+      attachments: ['data:image/png;base64,iVBORw0KGgo='],
+    });
     assert.equal(status, 200);
     assert.equal(body.message, 'Feedback received. Thank you!');
 
@@ -115,22 +122,13 @@ test('feedback GitHub issue creation failure', async (t) => {
     const rows = await issueNumberFor(pool, user.uuid);
     assert.equal(rows.length, 1);
     assert.equal(typeof rows[0].issue_number, 'number');
-  });
 
-  await t.test('issue body names the submitter by local part only, never the full address', async () => {
-    process.env.GITHUB_TOKEN = 'valid-test-token';
-    let sent = null;
-    githubHandler = async (_url, init) => {
-      sent = JSON.parse(init.body);
-      return new Response(JSON.stringify({ number: 4243 }), { status: 201 });
-    };
-
-    const user = await db.createTestUser({ email: 'private.person@secret-domain.test' });
-    const { status } = await submitFeedback(baseUrl, user, { message: 'Check the issue body.' });
-    assert.equal(status, 200);
-    assert.match(sent.body, /\*\*Submitted by:\*\* private\.person\n/);
-    assert.ok(!sent.body.includes('@secret-domain.test'));
-    assert.ok(!sent.title.includes('@secret-domain.test'));
+    assert.equal(sent.title, '[other][other] This works great!');
+    assert.ok(sent.body.includes(`**Reporter ID:** ${user.uuid}\n`));
+    assert.ok(sent.body.includes('**Screenshots:** 1 (stored in the app database)\n\n---'));
+    assert.doesNotMatch(sent.body, /\/api\/feedback\/attachments/);
+    const [localPart] = user.email.split('@');
+    assert.ok(!`${sent.title}\n${sent.body}`.includes(localPart));
   });
 
   await t.test('response missing a number -> 502, issue_number stays NULL', async () => {
