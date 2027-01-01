@@ -1,4 +1,4 @@
-import { Router, Request } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
@@ -6,6 +6,7 @@ import { authenticateToken } from './auth';
 import { User } from '../types';
 import pool from '../database';
 import handleSqlError from '../utils/handleSqlError';
+import { TAB_KEYS } from '../schemas/tabPreferences';
 
 const router = Router();
 router.use(authenticateToken);
@@ -26,9 +27,9 @@ function decodedByteLength(dataUrl: string): number {
 
 const feedbackSchema = z.object({
   category: z.enum(['bug', 'idea', 'ui', 'other']).optional(),
-  // #215: which tab/tool the feedback concerns. Free-form-ish but constrained
-  // to the client's known values (the four tabs, or 'other').
-  tool: z.string().min(1).max(32).optional(),
+  // #215: which tab/tool the feedback concerns. An enum because the value is written
+  // into the public issue header, where free text could forge the lines below it.
+  tool: z.enum([...TAB_KEYS, 'other'], { error: 'Please choose a tool from the list.' }).optional(),
   // #266: explicit messages — zod's defaults ("String must contain at
   // most 4000 character(s)") surface as-is via the 400 body below, so they
   // need to already read like something a user should see.
@@ -71,35 +72,16 @@ function parseDataUrl(dataUrl: string): { mimeType: string; ext: string; base64:
 }
 
 /**
- * Base URL for links back into this app (e.g. attachment images in a GitHub
- * issue body). Prefers PUBLIC_APP_URL; otherwise derives it from the
- * request, since index.ts sets no `trust proxy` and req.protocol/hostname
- * would report Heroku's internal http rather than what the client used.
+ * Build the GitHub issue title: `[category][tool] excerpt`. Newlines in the message
+ * are flattened to spaces and anything past 60 characters is truncated with '...'.
  */
-function resolveBaseUrl(req: Request): string {
-  const configured = process.env.PUBLIC_APP_URL;
-  if (configured) return configured.replace(/\/+$/, '');
-  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ?? req.protocol;
-  return `${proto}://${req.headers.host}`;
-}
-
-type AttachmentRow = { token: string };
-
-/**
- * Build the GitHub issue title: `[submitter][category][tool] excerpt`.
- * `submitterEmail` is the local part before '@' only — the repo is public,
- * so the full address never goes into the title — or `unknown` when the
- * submitter's email couldn't be resolved. Newlines in the message are
- * flattened to spaces and anything past 60 characters is truncated with '...'.
- */
-export function buildIssueTitle(body: Pick<FeedbackBody, 'category' | 'tool' | 'message'> & { chatId?: number }, submitterEmail: string): string {
+export function buildIssueTitle(body: Pick<FeedbackBody, 'category' | 'tool' | 'message'> & { chatId?: number }): string {
   const excerpt = body.message === '' && body.chatId !== undefined
     ? `Chat #${body.chatId} feedback`
     : body.message.slice(0, 60).replace(/\n/g, ' ');
   const categoryLabel = body.category ?? 'other';
   const tool = body.tool ?? 'other';
-  const submitterTag = submitterEmail === 'unknown' ? 'unknown' : submitterEmail.split('@')[0];
-  return `[${submitterTag}][${categoryLabel}][${tool}] ${excerpt}${body.message.length > 60 ? '...' : ''}`;
+  return `[${categoryLabel}][${tool}] ${excerpt}${body.message.length > 60 ? '...' : ''}`;
 }
 
 type GithubIssueResult =
@@ -116,9 +98,8 @@ type GithubIssueResult =
 async function createGithubIssue(
   feedbackId: number,
   body: FeedbackBody,
-  submitterEmail: string,
-  attachmentRows: AttachmentRow[],
-  baseUrl: string,
+  reporterId: string,
+  screenshotCount: number,
 ): Promise<GithubIssueResult> {
   const token = process.env.GITHUB_TOKEN;
   if (!token) return { ok: true };
@@ -127,25 +108,20 @@ async function createGithubIssue(
     const repo = getGithubRepo();
     const categoryLabel = body.category ?? 'other';
     const tool = body.tool ?? 'other';
-    const title = buildIssueTitle(body, submitterEmail);
-
-    // Attachments are already saved in the DB (see the POST handler), so the
-    // issue body just links back to this app's own public attachment route.
-    let attachmentSection = '';
-    if (attachmentRows.length > 0) {
-      const links = attachmentRows.map(
-        (row) => `![screenshot](${baseUrl}/api/feedback/attachments/${row.token})`,
-      );
-      attachmentSection += `\n\n${links.join('\n\n')}`;
-    }
+    const title = buildIssueTitle(body);
 
     const chatLine = body.chatId !== undefined ? `**Chat ID:** ${body.chatId}\n` : '';
+    // The repo is public: screenshots stay in the DB, and the reporter is named only by uuid.
+    const screenshotLine = screenshotCount > 0
+      ? `**Screenshots:** ${screenshotCount} (stored in the app database)\n`
+      : '';
     const issueBody =
       `**Category:** ${categoryLabel}\n` +
       `**Tool:** ${tool}\n` +
       chatLine +
-      `**Submitted by:** ${submitterEmail}\n\n` +
-      `---\n\n${body.message}${attachmentSection}`;
+      `**Reporter ID:** ${reporterId}\n` +
+      screenshotLine +
+      `\n---\n\n${body.message}`;
 
     const issueRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
       method: 'POST',
@@ -219,11 +195,9 @@ router.post('/', async (req, res): Promise<any> => {
     return res.status(500).json({ message: 'Failed to save feedback' });
   }
 
-  // Persist attachment bytes alongside the feedback row, each keyed by an
-  // unguessable token so it can be served back publicly at
-  // GET /api/feedback/attachments/:token. Best-effort: a failed insert here
-  // doesn't undo the already-saved feedback message.
-  const attachmentRows: AttachmentRow[] = [];
+  // Persist attachment bytes alongside the feedback row. Best-effort: a failed
+  // insert here doesn't undo the already-saved feedback message.
+  let screenshotCount = 0;
   for (const dataUrl of attachments ?? []) {
     try {
       const { mimeType, base64 } = parseDataUrl(dataUrl);
@@ -232,29 +206,17 @@ router.post('/', async (req, res): Promise<any> => {
         `INSERT INTO feedback_attachments (feedback_id, mime_type, image_data, public_token) VALUES (?, ?, ?, ?)`,
         [feedbackId, mimeType, Buffer.from(base64, 'base64'), publicToken],
       );
-      attachmentRows.push({ token: publicToken });
+      screenshotCount += 1;
     } catch (err) {
       console.error('[feedback] attachment insert failed:', err);
     }
-  }
-
-  // Lookup submitter email for the GitHub issue body (best-effort)
-  let submitterEmail = 'unknown';
-  try {
-    const [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT email FROM users WHERE user_uuid = UUID_TO_BIN(?)`,
-      [uuid],
-    );
-    if (rows.length > 0) submitterEmail = rows[0].email as string;
-  } catch {
-    // ignore
   }
 
   // The DB row (and any attachments) above are kept regardless of what
   // happens next: a GitHub failure never rolls them back, so a retry after
   // an error just creates a new row with issue_number left NULL.
   const issueResult = await createGithubIssue(
-    feedbackId, parsed.data, submitterEmail, attachmentRows, resolveBaseUrl(req),
+    feedbackId, parsed.data, uuid, screenshotCount,
   );
   if (!issueResult.ok) {
     return res.status(502).json({
