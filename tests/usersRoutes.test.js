@@ -36,6 +36,25 @@ test('users routes', async (t) => {
     assert.deepEqual(body.data, { uuid: user.uuid, email: user.email, timeZone: null, bodyWeightUnit: 'lb', liftUnit: 'lb', inviteCode: `${user.inviteCode.slice(0, 4)}-${user.inviteCode.slice(4)}` });
   });
 
+  await t.test('first-run setup is shown once, and never to accounts that predate it', async () => {
+    const user = await db.createTestUser();
+    const other = await db.createTestUser();
+    const call = async (method, path, who = user) =>
+      (await (await fetch(`${baseUrl}/api/users${path}`, { method, headers: who.authHeader() })).json()).data;
+    assert.deepEqual(await call('GET', '/setup'), { done: false });
+    assert.deepEqual(await call('POST', '/setup/done'), { done: true });
+    assert.deepEqual(await call('POST', '/setup/done'), { done: true });
+    assert.deepEqual(await call('GET', '/setup'), { done: true });
+    assert.deepEqual(await call('GET', '/setup', other), { done: false });
+
+    // Replays migration 047 over an existing account.
+    const sql = require('node:fs').readFileSync(require('node:path').join(__dirname, '../migrations/047_first_run_setup.sql'), 'utf8');
+    await db.getPool().query('ALTER TABLE users DROP COLUMN setup_done_at');
+    for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((x) => x.trim())) await db.getPool().query(statement);
+    assert.deepEqual(await call('GET', '/setup', other), { done: true });
+    assert.deepEqual(await call('GET', '/setup', await db.createTestUser()), { done: false });
+  });
+
   await t.test('cross-user and legacy routes are gone', async () => {
     const me = await db.createTestUser();
     const other = await db.createTestUser();

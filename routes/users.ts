@@ -143,6 +143,33 @@ router.put('/bio', async (req, res): Promise<any> => {
     }
 });
 
+// First-run setup: shown until the user finishes or skips through it once, on any device.
+router.get('/setup', async (_req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    try {
+        const [[row]] = await pool.query<RowDataPacket[]>(
+            'SELECT setup_done_at IS NOT NULL AS done FROM users WHERE user_uuid = UUID_TO_BIN(?);',
+            [uuid],
+        );
+        return res.status(200).json({ data: { done: Boolean(row?.done) }, message: "Successfully retrieved setup state" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
+router.post('/setup/done', async (_req, res): Promise<any> => {
+    const { uuid }: User = res.locals.user;
+    try {
+        await pool.query<ResultSetHeader>(
+            'UPDATE users SET setup_done_at = COALESCE(setup_done_at, NOW()) WHERE user_uuid = UUID_TO_BIN(?);',
+            [uuid],
+        );
+        return res.status(200).json({ data: { done: true }, message: "Setup marked as done" });
+    } catch (error) {
+        return handleSqlError(error, res);
+    }
+});
+
 const whatsNewSchema = z.object({
     last_seen: z.iso.date('must be a YYYY-MM-DD date'),
 });
