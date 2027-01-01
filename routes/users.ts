@@ -17,7 +17,7 @@ import { buildExport, deleteAccount } from "../services/auth/accountData";
 import { isValidTimeZone } from "../services/time/userToday";
 import { getUnitSettings, updateUnitSettings, weightUnitSchema } from "../services/units";
 import { getAgentInstructions, setAgentInstructions } from "../services/users/agentInstructions";
-import { getBio, putBio } from "../services/nutrition/bio";
+import { bioSchema, getBio, putBio } from "../services/nutrition/bio";
 
 const router = Router();
 router.use(authenticateToken);
@@ -120,20 +120,6 @@ router.put('/units', async (req, res): Promise<any> => {
         return handleSqlError(error, res);
     }
 });
-
-const MIN_AGE = 13;
-const MAX_AGE = 120;
-const bioSchema = z.object({
-    height_cm: z.number({ error: 'Height must be a number' })
-        .min(50, 'Height must be at least 50 cm').max(272, 'Height must be at most 272 cm').nullable().optional(),
-    gender: z.enum(['male', 'female', 'other'], { error: 'Gender must be male, female or other' }).nullable().optional(),
-    birth_year: z.number({ error: 'Birth year must be a number' }).int('Birth year must be a whole year')
-        .refine(year => {
-            const age = new Date().getUTCFullYear() - year;
-            return age >= MIN_AGE && age <= MAX_AGE;
-        }, `Birth year must give an age from ${MIN_AGE} to ${MAX_AGE}`)
-        .nullable().optional(),
-}).strict();
 
 router.get('/bio', async (_req, res): Promise<any> => {
     const { uuid }: User = res.locals.user;

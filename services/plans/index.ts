@@ -4,14 +4,23 @@ import { refNameSchema, idRefSchema } from '../../shared/plans';
 import { records } from './records';
 import { training } from './training';
 import { bodyWeight } from './bodyWeight';
+import { nutrition } from './nutrition';
 import { settings } from './settings';
 import type { Area, EntityDef, TableSpec } from './types';
 
-const AREAS: Area[] = [records, training, bodyWeight, settings];
+const AREAS: Area[] = [records, training, bodyWeight, nutrition, settings];
 
 export const ENTITIES = new Map<string, EntityDef>(AREAS.flatMap(a => a.entities).map(e => [e.entity, e]));
 
 export const TABLES: TableSpec[] = AREAS.flatMap(a => a.tables).sort((a, b) => a.order - b.order);
+
+/** The tables a plan with these entities can change. */
+export function tablesFor(entities: Iterable<string>): TableSpec[] {
+    const named = new Set(entities);
+    const groups = new Set(AREAS.filter(a => a.entities.some(e => named.has(e.entity))).map(a => a.group)).add('settings');
+    const tables = new Set(AREAS.filter(a => groups.has(a.group)).flatMap(a => a.tables));
+    return TABLES.filter(t => tables.has(t));
+}
 
 /** One compact branch per entity; which fields each op takes is checked on top. */
 function branch(def: EntityDef) {

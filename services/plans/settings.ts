@@ -28,11 +28,12 @@ const instructions: EntityDef = {
 
 // The users columns a plan can change, including the body weight target's.
 export const settings: Area = {
+    group: 'settings',
     entities: [units, instructions],
     tables: [{
         table: 'users', pk: 'id', order: 0, softDelete: false, singleton: true,
         selects: [`SELECT 0 AS id, body_weight_unit, lift_unit, agent_instructions, target_weight, target_start_weight,
-            target_set_at, target_celebrated_at FROM users WHERE user_uuid = UUID_TO_BIN(?)`],
+            target_set_at, target_celebrated_at, height_cm + 0E0 AS height_cm, gender, birth_year FROM users WHERE user_uuid = UUID_TO_BIN(?)`],
         floats: ['target_weight', 'target_start_weight'],
         derived: ['target_celebrated_at'],
     }],

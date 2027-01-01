@@ -67,6 +67,13 @@ test('proposal plans', async (t) => {
       splits: `SELECT split_id, label, position FROM splits WHERE ${mine} AND deleted_at IS NULL ORDER BY split_id`,
       workouts: `SELECT workout_id, split_id, split_label, started_at, ended_at, note FROM workouts WHERE ${mine} AND deleted_at IS NULL ORDER BY workout_id`,
       cards: `SELECT we.workout_exercise_id, we.workout_id, we.variation_id, we.position FROM workout_exercises we JOIN workouts w ON w.workout_id = we.workout_id WHERE w.${mine} AND w.deleted_at IS NULL AND we.deleted_at IS NULL ORDER BY we.workout_exercise_id`,
+      goals: `SELECT calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg FROM users LEFT JOIN nutrition_goals USING (user_uuid) WHERE users.${mine}`,
+      bio: `SELECT height_cm, gender, birth_year FROM users WHERE ${mine}`,
+      foods: `SELECT * FROM food_entries WHERE ${mine} AND deleted_at IS NULL ORDER BY id`,
+      foodParts: `SELECT i.* FROM food_entry_ingredients i JOIN food_entries e ON e.id = i.entry_id WHERE e.${mine} AND e.deleted_at IS NULL ORDER BY i.id`,
+      recipes: `SELECT * FROM custom_foods WHERE ${mine} AND deleted_at IS NULL ORDER BY id`,
+      recipeParts: `SELECT i.* FROM custom_food_ingredients i JOIN custom_foods f ON f.id = i.custom_food_id WHERE f.${mine} AND f.deleted_at IS NULL ORDER BY i.id`,
+      portions: `SELECT s.* FROM custom_food_servings s JOIN custom_foods f ON f.id = s.custom_food_id WHERE f.${mine} AND f.deleted_at IS NULL ORDER BY s.id`,
       weighIns: `SELECT id, weight + 0E0 AS weight, date FROM body_weight WHERE ${mine} ORDER BY id`,
     };
     const out = {};
@@ -447,6 +454,107 @@ test('proposal plans', async (t) => {
     assert.deepEqual(await impact('variation', ids.barbell), { exercises: 0, variations: 1, history_points: 2, sets: 1, prs: 1 });
     assert.deepEqual(await impact('section', ids.back), { exercises: 0, variations: 0, history_points: 0, sets: 0, prs: 0 });
     assert.deepEqual(await impact('workout', ids.w), { exercises: 2, variations: 0, history_points: 0, sets: 1, prs: 1 });
+  });
+
+  const ingredient = (name, calories, extra = {}) => ({
+    name, source: 'manual', grams: 100, calories, protein_g: 10.3, carbs_g: 20.7, fat_g: 5.1, fiber_g: null, ...extra,
+  });
+
+  // A logged lunch, a chili recipe with portions, and goals.
+  async function seededFood() {
+    const user = await db.createTestUser();
+    const { results, summary } = await ok(user, [
+      { op: 'create', entity: 'custom_food', ref: 'chili', kind: 'meal', name: 'Chili', notes: 'hot', needs_check: ['calories'],
+        ingredients: [ingredient('Beans', 300, { grams: 600 }), ingredient('Beef', 600, { grams: 300 })],
+        servings: [
+          { label: 'Bowl', def_type: 'fraction', def_value: 1 / 3 },
+          { label: 'Half bowl', def_type: 'portion', def_value: 0.5, base_label: 'Bowl' },
+        ] },
+      { op: 'create', entity: 'food_entry', ref: 'wrap', name: 'Turkey wrap', meal: 'lunch', date: '2024-05-01', ingredients: [ingredient('Wrap', 430.5), ingredient('Mayo', 90)] },
+      { op: 'log_custom', entity: 'food_entry', ref: 'bowl', custom_food_id: 'ref:chili', portion: 'half bowl', quantity: 2, meal: 'dinner', date: '2024-05-01' },
+      { op: 'update', entity: 'nutrition_goals', calories: 2200, protein_g: 160 },
+    ]);
+    assert.equal(summary, '4 changes');
+    return { user, ids: Object.fromEntries(results.filter((r) => r.ref).map((r) => [r.ref, r.id])) };
+  }
+
+  await t.test('food, recipes, goals and bio apply, and undo restores them', async () => {
+    const { user, ids } = await seededFood();
+    const bowl = await one('SELECT name, calories, from_custom_food_id AS recipe FROM food_entries WHERE id = ?', [ids.bowl]);
+    assert.deepEqual([bowl.name, Math.round(bowl.calories), bowl.recipe], ['Chili', 300, ids.chili]);
+
+    const summaries = [
+      [{ op: 'create', entity: 'food_entry', name: 'Latte', meal: 'breakfast', ingredients: [ingredient('Latte', 180)] }, 'Logged Latte, 180 kcal'],
+      [{ op: 'log_custom', entity: 'food_entry', custom_food_id: ids.chili, portion: 'Gram', quantity: 90, meal: 'snack' }, 'Logged Chili, 90 kcal'],
+      [{ op: 'update', entity: 'food_entry', id: ids.wrap, ingredients: [ingredient('Half wrap', 215)] }, 'Updated Turkey wrap, 215 kcal'],
+      [{ op: 'update', entity: 'food_entry', id: ids.wrap, date: '2024-05-02', meal: 'dinner', name: 'Wrap' }, 'Updated Wrap, 521 kcal'],
+      [{ op: 'delete', entity: 'food_entry', id: ids.wrap }, 'Deleted Turkey wrap'],
+      [{ op: 'copy', entity: 'food_entry', date: '2024-05-01', to_date: '2024-05-03' }, 'Copied 2 food entries to 2024-05-03'],
+      [{ op: 'clear', entity: 'food_entry', date: '2024-05-01', meal: 'lunch' }, 'Cleared 1 food entry'],
+      [{ op: 'update', entity: 'custom_food', id: ids.chili, name: 'Mild chili', notes: '' }, 'Updated recipe Mild chili'],
+      [{ op: 'update', entity: 'custom_food', id: ids.chili, ingredients: [ingredient('Beans', 400)], servings: [] }, 'Updated recipe Chili'],
+      [{ op: 'delete', entity: 'custom_food', id: ids.chili }, 'Deleted recipe Chili'],
+      [{ op: 'update', entity: 'nutrition_goals', calories: 2000 }, 'Set the calorie goal to 2,000 kcal'],
+      [{ op: 'update', entity: 'nutrition_goals', fiber_g: 30, clear: ['protein_g'] }, 'Updated nutrition goals'],
+      [{ op: 'update', entity: 'bio', height_cm: 180.3, gender: 'other', birth_year: 1995 }, 'Updated your bio'],
+    ];
+    for (const [operation, summary] of summaries) assert.equal((await roundTrip(user, [operation])).summary, summary);
+
+    const fresh = await db.createTestUser();
+    await roundTrip(fresh, [{ op: 'update', entity: 'nutrition_goals', calories: 1800 }]);
+  });
+
+  await t.test('renaming a recipe keeps its portions', async () => {
+    const { user, ids } = await seededFood();
+    const portions = async () => (await state(user)).portions.map(({ id: _id, ...p }) => ({ ...p, def_value: p.def_value.toFixed(5) }));
+    const before = await portions();
+    await ok(user, [{ op: 'update', entity: 'custom_food', id: ids.chili, name: 'Chilli' }]);
+    assert.deepEqual(await portions(), before);
+  });
+
+  await t.test('food undo is refused after a later edit and leaves a hand-deleted entry whole', async () => {
+    const { user, ids } = await seededFood();
+    const edit = (name) => ({ op: 'update', entity: 'food_entry', id: ids.wrap, ingredients: [ingredient(name, 300)] });
+    const planId = randomUUID();
+    await ok(user, [edit('A')], planId);
+    await ok(user, [edit('B')]);
+    const before = await state(user);
+    assert.equal((await undo(user, planId)).status, 409);
+    assert.deepEqual(await state(user), before);
+
+    const logged = randomUUID();
+    const { results } = await ok(user, [{ op: 'create', entity: 'food_entry', name: 'Tea', meal: 'snack', ingredients: [ingredient('Tea', 5)] }], logged);
+    await ok(user, [{ op: 'delete', entity: 'food_entry', id: results[0].id }]);
+    assert.equal((await undo(user, logged)).status, 200);
+    assert.equal(Number((await one('SELECT COUNT(*) AS n FROM food_entry_ingredients WHERE entry_id = ?', [results[0].id])).n), 1);
+  });
+
+  await t.test('food errors name the field, and other users get 404', async () => {
+    const { user, ids } = await seededFood();
+    const entry = { op: 'create', entity: 'food_entry', name: 'x', meal: 'lunch' };
+    const cases = [
+      [[{ ...entry, ingredients: [ingredient('a', -1)] }], 400, 'operations.0.ingredients.0.calories'],
+      [[{ ...entry, ingredients: [] }], 400, 'operations.0.ingredients'],
+      [[{ ...entry, meal: 'brunch', ingredients: [ingredient('a', 1)] }], 400, 'operations.0.meal'],
+      [[{ op: 'log_custom', entity: 'food_entry', custom_food_id: ids.chili, portion: 'Cup', quantity: 1, meal: 'lunch' }], 400, 'operations.0.portion'],
+      [[{ op: 'copy', entity: 'food_entry', date: '2020-01-01', to_date: '2020-01-02' }], 400, 'operations.0.date'],
+      [[{ op: 'update', entity: 'custom_food', id: ids.chili, servings: [{ label: 'A', def_type: 'portion', def_value: 1, base_label: 'A' }] }], 400, 'operations.0.servings.0.base_label'],
+      [[{ op: 'update', entity: 'bio', height_cm: 10 }], 400, 'operations.0.height_cm'],
+      [[{ op: 'update', entity: 'nutrition_goals' }], 400, 'operations.0.calories'],
+    ];
+    for (const [operations, status, path] of cases) {
+      const res = await apply(user, operations);
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      assert.ok(res.body.fieldErrors[path], `${path} in ${JSON.stringify(res.body)}`);
+    }
+    const other = await db.createTestUser();
+    for (const operation of [
+      { op: 'update', entity: 'food_entry', id: ids.wrap, name: 'x' },
+      { op: 'delete', entity: 'food_entry', id: ids.wrap },
+      { op: 'log_custom', entity: 'food_entry', custom_food_id: ids.chili, portion: 'Bowl', quantity: 1, meal: 'lunch' },
+      { op: 'update', entity: 'custom_food', id: ids.chili, name: 'x' },
+      { op: 'delete', entity: 'custom_food', id: ids.chili },
+    ]) assert.equal((await apply(other, [operation])).status, 404, JSON.stringify(operation));
   });
 
   await t.test('maintenance purges old plans and account deletion removes them', async () => {

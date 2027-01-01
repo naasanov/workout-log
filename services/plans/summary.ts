@@ -4,6 +4,7 @@ import type { PlanResult } from '../../shared/plans';
 const NOUNS: Record<string, string> = {
     section: 'muscle group', movement: 'exercise', variation: 'variation', history_point: 'history entry',
     split: 'split', workout: 'workout', workout_exercise: 'exercise', set: 'set', body_weight_entry: 'weigh-in',
+    food_entry: 'food', custom_food: 'custom food',
 };
 
 const count = (n: number, noun: string) =>

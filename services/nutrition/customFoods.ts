@@ -94,7 +94,8 @@ function buildCustomFoodPortions(
   return portions;
 }
 
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
+// Six digits is what a FLOAT column holds, so a third of a batch survives being read and saved again.
+const floatDigits = (n: number) => Number(n.toPrecision(6));
 const NUTRIENTS = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg'] as const;
 type Nutrients = Record<(typeof NUTRIENTS)[number], number | null>;
 
@@ -122,8 +123,8 @@ function recipePortions(batch: Nutrients, weight: number | null, servings: Store
   for (const s of servings) {
     const fraction = s.def_type === 'fraction' ? s.def_value : hasWeight ? s.grams / weight : null;
     const def = s.base_label != null
-      ? { def_type: 'portion' as const, def_value: round3(s.base_qty!), base_label: s.base_label }
-      : { def_type: s.def_type, def_value: round3(s.def_value), base_label: null };
+      ? { def_type: 'portion' as const, def_value: floatDigits(s.base_qty!), base_label: s.base_label }
+      : { def_type: s.def_type, def_value: floatDigits(s.def_value), base_label: null };
     out.push(portion(`custom:${s.label}`, s.label, def, s.grams > 0 ? s.grams : null, fraction));
   }
   return out;

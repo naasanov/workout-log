@@ -237,6 +237,7 @@ const OWNED_MOVEMENTS = 'JOIN sections s ON s.section_id = m.section_id WHERE s.
 const OWNED_VARIATIONS = `JOIN movements m ON m.movement_id = v.movement_id ${OWNED_MOVEMENTS}`;
 
 export const records: Area = {
+    group: 'workouts',
     entities: [section, movement, variation, historyPoint],
     tables: [
         {

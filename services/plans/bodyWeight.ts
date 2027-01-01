@@ -100,6 +100,7 @@ const targetWeight: EntityDef = {
 };
 
 export const bodyWeight: Area = {
+    group: 'bodyWeight',
     entities: [entry, targetWeight],
     tables: [{
         table: 'body_weight', pk: 'id', order: 80, softDelete: false, ownerColumn: 'user_uuid', floats: ['weight'],

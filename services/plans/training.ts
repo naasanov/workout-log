@@ -189,6 +189,7 @@ const set: EntityDef = {
 };
 
 export const training: Area = {
+    group: 'workouts',
     entities: [split, workout, workoutExercise, set],
     tables: [
         {

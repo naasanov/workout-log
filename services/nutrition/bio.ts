@@ -1,5 +1,6 @@
 // The user's optional body facts, and the calorie and macro targets suggested from them.
 import { RowDataPacket } from 'mysql2';
+import { z } from 'zod';
 import pool from '../../database';
 import { fromStoredLb } from '../../shared/pure/units';
 import { Gender, suggestTargets } from '../../shared/pure/nutritionTargets';
@@ -7,6 +8,22 @@ import type { SuggestTargetsInput } from '../../shared/nutrition';
 import { latestEntry } from '../bodyWeight/store';
 import { getUnitSettings } from '../units';
 import { userToday } from '../time/userToday';
+
+const MIN_AGE = 13;
+const MAX_AGE = 120;
+
+/** PUT /api/users/bio and the plan's bio entity; null clears a field. */
+export const bioSchema = z.object({
+  height_cm: z.number({ error: 'Height must be a number' })
+    .min(50, 'Height must be at least 50 cm').max(272, 'Height must be at most 272 cm').nullable().optional(),
+  gender: z.enum(['male', 'female', 'other'], { error: 'Gender must be male, female or other' }).nullable().optional(),
+  birth_year: z.number({ error: 'Birth year must be a number' }).int('Birth year must be a whole year')
+    .refine((year) => {
+      const age = new Date().getUTCFullYear() - year;
+      return age >= MIN_AGE && age <= MAX_AGE;
+    }, `Birth year must give an age from ${MIN_AGE} to ${MAX_AGE}`)
+    .nullable().optional(),
+}).strict();
 
 export interface BioChanges {
   height_cm?: number | null;

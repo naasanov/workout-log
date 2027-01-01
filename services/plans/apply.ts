@@ -10,7 +10,7 @@ import { autoFinishForgotten } from '../workouts/sessions';
 import { NotFoundError } from '../workouts/errors';
 import type { ApplyPlanResponse, PlanResult, UndoPlanResponse, applyPlanBodySchema } from '../../shared/plans';
 import { MissingRow, PlanConflict, PlanError } from './errors';
-import { ENTITIES, operationsSchema } from './index';
+import { ENTITIES, operationsSchema, tablesFor } from './index';
 import { diff, revert, snapshot, type Change } from './journal';
 import { summarize } from './summary';
 import type { PlanContext } from './types';
@@ -54,7 +54,7 @@ function checkRefs(operations: Operation[]): void {
 }
 
 const FIELD_ALIASES: Record<string, string> = {
-    split_ids: 'ids', workout_exercise_ids: 'ids', movementIds: 'movement_ids', targetMovementId: 'target_movement_id',
+    split_ids: 'ids', workout_exercise_ids: 'ids', portion_key: 'portion', movementIds: 'movement_ids', targetMovementId: 'target_movement_id',
 };
 
 /** The error as this operation's, or itself when it is not a 400, 404 or 409. */
@@ -166,12 +166,14 @@ export async function applyPlan(
             }
             // Lazy auto-finishing happens ahead of the snapshot, so Undo never reverses it.
             await autoFinishForgotten(conn, uuid, now);
-            const before = await snapshot(uuid);
+            const tables = tablesFor(operations.map(op => op.entity));
+            const before = await snapshot(uuid, tables);
             const outcome = await runOperations(uuid, operations, now);
-            const inverse = diff(before, await snapshot(uuid));
+            const inverse = diff(before, await snapshot(uuid, tables));
+            // Stored as one JSON string: MySQL re-parses JSON numbers and can move the last digit.
             await conn.query(
                 'UPDATE applied_plans SET results = ?, inverse = ? WHERE user_uuid = UUID_TO_BIN(?) AND plan_id = ?',
-                [JSON.stringify(outcome), JSON.stringify(inverse), uuid, plan_id],
+                [JSON.stringify(outcome), JSON.stringify(JSON.stringify(inverse)), uuid, plan_id],
             );
             return { plan_id, ...outcome };
         });

@@ -59,10 +59,15 @@ export type TableSpec = {
     singleton?: boolean;
     /** Parent links a live row needs after Undo. */
     parents?: { column: string; table: string; when?: (row: Record<string, unknown>) => boolean }[];
+    /** Rows rewritten whole with this parent column's row, so a missing one means the parent was edited. */
+    ownedBy?: string;
     /** Columns of child tables that must not point at a row Undo removes. */
     children?: { table: string; column: string }[];
 };
 
-export type Area = { entities: EntityDef[]; tables: TableSpec[] };
+/** Undo reads only the tables of the groups a plan touches, plus settings, which every group may change. */
+export type AreaGroup = 'workouts' | 'bodyWeight' | 'nutrition' | 'settings';
+
+export type Area = { group: AreaGroup; entities: EntityDef[]; tables: TableSpec[] };
 
 export type ResultRow = PlanResult;
