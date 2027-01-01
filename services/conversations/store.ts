@@ -11,6 +11,7 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import pool from '../../database';
 import { tryCleanArchived } from './archive';
 import { scheduleTitle } from './titles';
+import { HIDDEN_ASSISTANT_TOOLS } from '../../shared/pure/assistantTools';
 import { escapeLike, previewOf, snippetAround } from './preview';
 
 // How long an archived conversation is kept before a retention job may purge
@@ -20,7 +21,7 @@ export const ARCHIVE_EXPIRY_DAYS = 30;
 // Tool part types whose stored input/output is pure noise -- a production
 // incident found 2,114 stored tool-calculator parts alone with no UI ever
 // reading them back. Dropped at write time rather than trimmed later.
-const DROPPED_TOOL_TYPES = new Set(['tool-calculator', 'tool-convert_to_grams']);
+const DROPPED_TOOL_TYPES = new Set(HIDDEN_ASSISTANT_TOOLS.map((name) => `tool-${name}`));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Part = any;

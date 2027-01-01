@@ -9,3 +9,4 @@ export * from './recordRule';
 export * from './nutritionChecks';
 export * from './nutritionTargets';
 export * from './recipePortions';
+export * from './assistantTools';
