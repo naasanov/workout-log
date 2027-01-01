@@ -1,9 +1,10 @@
 // Parses and strictly validates the querySeries metric identifier grammar:
 //
 //   body_weight
-//   nutrition.<calories|protein_g|carbs_g|fat_g|fiber_g>
+//   nutrition.<calories|protein_g|carbs_g|fat_g|fiber_g|sugar_g|sodium_mg>
 //   habit:<habitName>
-//   exercise:<variationId>.<weight|reps|e1rm>
+//   exercise:<variationId>.<weight|reps|e1rm|volume>
+//   workouts.<sessions|volume>
 //
 // A parsed metric only ever yields plain data (an enum tag, a validated
 // number, or a string that is later bound as a query parameter) -- nothing
@@ -12,17 +13,19 @@
 // or malformed metric string throws AnalyticsError before any SQL is built.
 import { AnalyticsError } from './errors';
 
-export type NutritionField = 'calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g';
-export type ExerciseField = 'weight' | 'reps' | 'e1rm';
+export type NutritionField = 'calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g' | 'sugar_g' | 'sodium_mg';
+export type ExerciseField = 'weight' | 'reps' | 'e1rm' | 'volume';
+export type WorkoutsField = 'sessions' | 'volume';
 
 export type ParsedMetric =
   | { kind: 'body_weight' }
   | { kind: 'nutrition'; field: NutritionField }
   | { kind: 'habit'; habitName: string }
-  | { kind: 'exercise'; variationId: number; field: ExerciseField };
+  | { kind: 'exercise'; variationId: number; field: ExerciseField }
+  | { kind: 'workouts'; field: WorkoutsField };
 
-const NUTRITION_FIELDS: ReadonlySet<string> = new Set(['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g']);
-const EXERCISE_METRIC_RE = /^(\d{1,10})\.(weight|reps|e1rm)$/;
+const NUTRITION_FIELDS: ReadonlySet<string> = new Set(['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg']);
+const EXERCISE_METRIC_RE = /^(\d{1,10})\.(weight|reps|e1rm|volume)$/;
 
 // habit names are stored as VARCHAR(100) and are always bound as a query
 // parameter, never interpolated, so their content can't reach SQL structure
@@ -38,6 +41,10 @@ export function parseMetric(metric: unknown): ParsedMetric {
 
   if (metric === 'body_weight') {
     return { kind: 'body_weight' };
+  }
+
+  if (metric === 'workouts.sessions' || metric === 'workouts.volume') {
+    return { kind: 'workouts', field: metric === 'workouts.sessions' ? 'sessions' : 'volume' };
   }
 
   if (metric.startsWith('nutrition.')) {
@@ -60,7 +67,7 @@ export function parseMetric(metric: unknown): ParsedMetric {
     const match = EXERCISE_METRIC_RE.exec(metric.slice('exercise:'.length));
     if (!match) {
       throw new AnalyticsError(
-        `Invalid exercise metric: ${metric} (expected exercise:<variationId>.<weight|reps|e1rm>)`,
+        `Invalid exercise metric: ${metric} (expected exercise:<variationId>.<weight|reps|e1rm|volume>)`,
       );
     }
     const variationId = Number(match[1]);

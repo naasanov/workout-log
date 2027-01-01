@@ -1,10 +1,15 @@
 // Composes the assembled system prompt from separate stable/volatile pieces.
 import { CORE_PROMPT } from './core';
 import { NUTRITION_DOMAIN_PROMPT, UNC_DINING_PROMPT } from './nutrition';
+import { PLANS_CORE_PROMPT, PLANS_NUTRITION_PROMPT, PLANS_UNC_PROMPT } from './plans';
 import { buildVolatileContext, VolatileContextInput, ConfirmedResult } from './context';
 import { buildUserInstructionsSection } from './userInstructions';
 
+/** 'plans' pairs with the read and propose_changes tools; 'classic' with the tools the old web client renders. */
+export type Toolset = 'classic' | 'plans';
+
 export interface BuildSystemPromptInput extends VolatileContextInput {
+  toolset?: Toolset;
   uncEnabled: boolean;
   /** The user's own free-text agent preferences (#382), or null/undefined when unset. */
   userInstructions?: string | null;
@@ -28,14 +33,15 @@ export interface BuildSystemPromptInput extends VolatileContextInput {
  * context earlier for readability — that would defeat prompt caching.
  */
 export function buildSystemPrompt(input: BuildSystemPromptInput): string {
-  const sections = [CORE_PROMPT, NUTRITION_DOMAIN_PROMPT];
-  if (input.uncEnabled) sections.push(UNC_DINING_PROMPT);
+  const plans = input.toolset === 'plans';
+  const sections = plans ? [PLANS_CORE_PROMPT, PLANS_NUTRITION_PROMPT] : [CORE_PROMPT, NUTRITION_DOMAIN_PROMPT];
+  if (input.uncEnabled) sections.push(plans ? PLANS_UNC_PROMPT : UNC_DINING_PROMPT);
   const userSection = buildUserInstructionsSection(input.userInstructions);
   if (userSection) sections.push(userSection);
   sections.push(buildVolatileContext(input));
   return sections.join('\n\n');
 }
 
-export { CORE_PROMPT, NUTRITION_DOMAIN_PROMPT, UNC_DINING_PROMPT };
+export { CORE_PROMPT, NUTRITION_DOMAIN_PROMPT, UNC_DINING_PROMPT, PLANS_CORE_PROMPT, PLANS_NUTRITION_PROMPT, PLANS_UNC_PROMPT };
 export { buildUserInstructionsSection };
 export type { ConfirmedResult };

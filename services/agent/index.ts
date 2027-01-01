@@ -9,10 +9,13 @@ import * as store from '../nutrition/store';
 import { recordUsage, usageDataFromFinishResult, chatFeature } from '../nutrition/usage';
 import { getUserFlags } from '../flags';
 import { external } from '../external';
-import { buildSystemPrompt, ConfirmedResult } from './prompt';
+import { buildSystemPrompt, ConfirmedResult, Toolset } from './prompt';
 import { assembleTools, ToolContext, ToolModule, readToolModules } from './tools/registry';
 import { nutritionTools } from './tools/nutrition';
 import { mutationTools } from './tools/mutations';
+import { changeTools } from './tools/changes';
+import { readTools } from './tools/read';
+import { buildProfileLines } from './profile';
 import { reportTokenUsage } from './tokenEstimate';
 import { trimHistoryForReplay, settleToolCalls, dataPartToText, isStopped, STOP_NOTE } from './history';
 
@@ -22,6 +25,15 @@ import { trimHistoryForReplay, settleToolCalls, dataPartToText, isStopped, STOP_
  * read-only tools (query_series, list_resources, get_resource).
  */
 export const TOOL_MODULES: ToolModule[] = [nutritionTools, mutationTools, ...readToolModules];
+
+/** The food lookups and helpers both toolsets share; proposals differ. */
+const plansNutritionTools: ToolModule = (ctx) => {
+  const { propose_entry: _entry, propose_custom_food: _customFood, ...shared } = nutritionTools(ctx);
+  return shared;
+};
+
+/** One read tool and one propose_changes tool over every entity, for clients that render plan cards. */
+export const PLAN_TOOL_MODULES: ToolModule[] = [plansNutritionTools, readTools, changeTools];
 
 export const DEFAULT_AGENT_MODEL = 'gpt-5.6-terra';
 
@@ -83,6 +95,8 @@ export interface ChatOptions {
   confirmedResults?: ConfirmedResult[];
   /** Cancels the model call and any running tool; omitted by callers that never cancel. */
   abortSignal?: AbortSignal;
+  /** Which proposal and read tools the client can render; defaults to 'classic'. */
+  toolset?: Toolset;
   /** Timing hooks forwarded to streamText. */
   timing?: ChatTimingHooks;
   /** ai_usage.feature tag for this turn; see featureForRun in services/nutrition/usage.ts. */
@@ -208,17 +222,19 @@ export async function streamChat({
   abortSignal,
   timing,
   usageFeature,
+  toolset = 'classic',
 }: ChatOptions) {
   // Fetch context in parallel — degrade gracefully if DB not available.
   // getUserFlags never throws on its own (see services/flags.ts), but the .catch
   // here matches the defensive style of the other three so a flag lookup can
   // never take down the whole chat turn even under future changes.
-  const [recent, goals, todayDay, flags, userInstructions] = await Promise.all([
+  const [recent, goals, todayDay, flags, userInstructions, profileLines] = await Promise.all([
     store.recentEntries(userUuid, 3).catch(() => []),
     store.getGoals(userUuid).catch(() => ({ calories: null, protein_g: null, carbs_g: null, fat_g: null })),
     store.getDay(userUuid, selectedDate).catch(() => ({ date: selectedDate, totals: { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0, sodium_mg: 0 }, entries: [] })),
     getUserFlags(userUuid).catch(() => ({ unc_dining: false })),
     fetchUserInstructions(userUuid).catch(() => null),
+    toolset === 'plans' ? buildProfileLines(userUuid) : undefined,
   ]);
 
   const uncEnabled = flags.unc_dining;
@@ -234,6 +250,13 @@ export async function streamChat({
     .filter(Boolean)
     .join(', ');
 
+  const toolContext: ToolContext = {
+    userUuid,
+    selectedDate,
+    flags: { unc_dining: uncEnabled },
+  };
+  const tools: ToolSet = assembleTools(toolset === 'plans' ? PLAN_TOOL_MODULES : TOOL_MODULES, toolContext);
+
   const system = buildSystemPrompt({
     uncEnabled,
     userInstructions,
@@ -248,6 +271,8 @@ export async function streamChat({
     autoConfirm,
     deniedProposalCount,
     confirmedResults,
+    profileLines,
+    toolset,
   });
 
   // #216: convert message-by-message (instead of the whole array at once) so
@@ -276,7 +301,7 @@ export async function streamChat({
     const replayable = message?.role === 'assistant' && Array.isArray(message.parts)
       ? { ...message, parts: settleToolCalls(message.parts) }
       : message;
-    modelMessages.push(...(await convertToModelMessages([replayable], { convertDataPart: dataPartToText })));
+    modelMessages.push(...(await convertToModelMessages([replayable], { convertDataPart: dataPartToText, ...(toolset === 'plans' ? { tools } : {}) })));
     if (message?.role === 'assistant' && isStopped(message)) {
       modelMessages.push({ role: 'user', content: [{ type: 'text', text: STOP_NOTE }] });
     }
@@ -289,13 +314,6 @@ export async function streamChat({
       modelMessages.push(...buildBarcodeToolResultMessages(barcodeAttachments, String(i)));
     }
   }
-
-  const toolContext: ToolContext = {
-    userUuid,
-    selectedDate,
-    flags: { unc_dining: uncEnabled },
-  };
-  const tools: ToolSet = assembleTools(TOOL_MODULES, toolContext);
 
   // Best-effort token instrumentation for measuring the cacheable prefix
   // (system prompt + tool schemas) before later waves optimize it. Never

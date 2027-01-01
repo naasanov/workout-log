@@ -8,9 +8,11 @@ import withTransaction from '../../utils/withTransaction';
 import { parseWith, ValidationError } from '../../utils/validate';
 import { autoFinishForgotten } from '../workouts/sessions';
 import { NotFoundError } from '../workouts/errors';
-import type { ApplyPlanResponse, PlanResult, UndoPlanResponse, applyPlanBodySchema } from '../../shared/plans';
+import { DELETE_IMPACT_ENTITIES } from '../../shared/plans';
+import type { ApplyPlanResponse, PlanImpact, PlanPreview, PlanResult, UndoPlanResponse, applyPlanBodySchema } from '../../shared/plans';
 import { MissingRow, PlanConflict, PlanError } from './errors';
 import { ENTITIES, operationsSchema, tablesFor } from './index';
+import { deleteImpact } from './impact';
 import { diff, revert, snapshot, type Change } from './journal';
 import { summarize } from './summary';
 import type { PlanContext } from './types';
@@ -18,6 +20,13 @@ import type { PlanContext } from './types';
 type Operation = Record<string, unknown> & { op: string; entity: string; ref?: string };
 
 const DEADLOCK_ATTEMPTS = 3;
+
+/** Carries a preview's result out of the transaction it rolls back. */
+class Previewed extends Error {
+    constructor(readonly outcome: { results: PlanResult[]; summary: string; impacts: PlanImpact[] }) {
+        super();
+    }
+}
 
 /** Thrown when the plan id is already stored, to answer from that row outside the failed transaction. */
 class Duplicate extends Error {}
@@ -185,6 +194,40 @@ export async function applyPlan(
         }
         const outcome = json<{ results: PlanResult[]; summary: string }>(stored.results);
         return { plan_id, ...outcome, already_applied: true, ...(stored.undone_at ? { undone: true } : {}) };
+    }
+}
+
+const hasImpact = (entity: string): entity is typeof DELETE_IMPACT_ENTITIES[number] =>
+    (DELETE_IMPACT_ENTITIES as readonly string[]).includes(entity);
+
+/** What applying the operations would do, found by running them in a transaction that is always rolled back. */
+export async function previewPlan(uuid: string, raw: Record<string, unknown>[], now: Date = new Date()): Promise<PlanPreview> {
+    const operations = parseOperations(raw);
+    checkRefs(operations);
+    try {
+        return await withDeadlockRetry(async () => {
+            const impacts: PlanImpact[] = [];
+            for (const [index, op] of operations.entries()) {
+                if (op.op !== 'delete' || !hasImpact(op.entity) || typeof op.id !== 'number') continue;
+                try {
+                    impacts.push({ index, ...await deleteImpact(uuid, op.entity, op.id) });
+                } catch (error) {
+                    throw asPlanError(error, index, op);
+                }
+            }
+            throw new Previewed({ ...await runOperations(uuid, operations, now), impacts });
+        });
+    } catch (error) {
+        if (!(error instanceof Previewed)) throw error;
+        const { results, summary, impacts } = error.outcome;
+        // Ids of items the rolled-back run created name nothing.
+        return {
+            operations,
+            results: results.map(({ variation_id: _variation, ...r }, i) =>
+                ENTITIES.get(r.entity)!.ops[r.op].creates ? { ...r, id: null } : r),
+            summary: operations.length === 1 ? null : summary,
+            impacts,
+        };
     }
 }
 

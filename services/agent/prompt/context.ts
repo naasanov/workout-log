@@ -46,6 +46,8 @@ export interface VolatileContextInput {
    * survive a reload the way deniedProposalCount need not.
    */
   confirmedResults?: ConfirmedResult[];
+  /** Units, bio, target weight and the running workout, one line each; 'plans' toolset only. */
+  profileLines?: string[];
 }
 
 /** Build a compact text summary of recent entries for the system prompt context block. */
@@ -72,6 +74,7 @@ export function buildVolatileContext({
   autoConfirm,
   deniedProposalCount,
   confirmedResults,
+  profileLines,
 }: VolatileContextInput): string {
   // A viewed day other than today is surfaced on its own line, and the totals
   // are labeled with it, so the model never treats the viewed day as now.
@@ -87,6 +90,8 @@ TODAY'S DATE: ${today}${localTime ? `\nUSER LOCAL TIME: ${localTime}` : ''}${vie
 
 **Recent meals (last 3 days):**
 ${summariseEntries(recentEntries)}`;
+
+  if (profileLines?.length) block += `\n\n**About the user:**\n${profileLines.map((l) => `  • ${l}`).join('\n')}`;
 
   // Where the user is looking right now, for resolving vague references like
   // "this exercise" or "today" -- not a restriction on what you may query.

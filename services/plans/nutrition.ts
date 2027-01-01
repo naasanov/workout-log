@@ -20,7 +20,7 @@ const entryFields = entryInputSchema.shape;
 const foodFields = customFoodInputSchema.shape;
 const kcal = (calories: number) => `${Math.round(calories).toLocaleString('en-US')} kcal`;
 const logged = (entry: EntryRow) => ({
-    id: entry.id, name: entry.name, summary: `Logged ${entry.name}, ${kcal(entry.calories)}`,
+    id: entry.id, name: entry.name, calories: entry.calories, summary: `Logged ${entry.name}, ${kcal(entry.calories)}`,
 });
 
 async function ownedEntry(uuid: string, entryId: number): Promise<EntryRow> {
@@ -82,7 +82,7 @@ const foodEntry: EntityDef = {
                 from_custom_food_id: row.from_custom_food_id as number | null,
                 ingredients: op.ingredients ?? entry.ingredients,
             }))!;
-            return { id: op.id, name: updated.name, summary: `Updated ${updated.name}, ${kcal(updated.calories)}` };
+            return { id: op.id, name: updated.name, calories: updated.calories, summary: `Updated ${updated.name}, ${kcal(updated.calories)}` };
         }
         const date: string = op.date ?? (await userToday(uuid)).date;
         if (op.op === 'create') {

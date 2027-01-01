@@ -297,6 +297,8 @@ const turnShape = {
   effort: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
   today: z.string().regex(BARE_DATE, 'must be a YYYY-MM-DD date string').optional(),
   localTime: z.string().regex(LOCAL_TIME, 'must be an HH:mm 24-hour time string').optional(),
+  /** 'plans' asks for propose_changes cards applied through /api/plans; the old web client omits it. */
+  toolset: z.enum(['classic', 'plans']).optional(),
   /** The screen the chat was opened from; falls back to context.tab. */
   screen: z.unknown().optional(),
 };
@@ -315,7 +317,7 @@ async function startChatRun(
   turn: z.output<typeof retrySchema> & { deniedProposalCount?: number },
 ): Promise<void> {
   const { uuid }: User = res.locals.user;
-  const { context, effort, deniedProposalCount, today, localTime, screen } = turn;
+  const { context, effort, deniedProposalCount, today, localTime, screen, toolset } = turn;
   // The client's local date, with the server's UTC date as a fallback (wrong in
   // US evenings). `selectedDate` is the day being viewed and defaults to today.
   const resolvedToday = today ?? new Date().toISOString().slice(0, 10);
@@ -344,6 +346,7 @@ async function startChatRun(
       effort,
       deniedProposalCount,
       confirmedResults,
+      toolset,
       abortSignal,
       timing,
       usageFeature: featureForRun('chat', typeof screen === 'string' ? screen : context?.tab),

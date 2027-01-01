@@ -33,7 +33,7 @@ export interface MetricSql {
  * week"); habit tallies sum (a day's count, then a bucket's total taps);
  * exercise metrics take the day's best set (MAX) and default to reporting
  * the bucket's best set too, so a week/month bucket surfaces the period's PR
- * rather than smoothing it away.
+ * rather than smoothing it away; volume (weight times reps) and workout counts sum.
  */
 export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSql {
   switch (parsed.kind) {
@@ -78,6 +78,7 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
       const valueExpr =
         parsed.field === 'weight' ? 'vh.weight'
         : parsed.field === 'reps' ? 'vh.reps'
+        : parsed.field === 'volume' ? 'vh.weight * vh.reps'
         // Epley estimated 1RM; vh.reps is nullable so this only ever runs
         // under the `vh.reps IS NOT NULL` condition added below.
         : 'vh.weight * (1 + vh.reps / 30.0)';
@@ -100,8 +101,24 @@ export function buildMetricSql(userUuid: string, parsed: ParsedMetric): MetricSq
         valueExpr,
         conditions,
         params: [parsed.variationId, userUuid],
-        dayAgg: 'max',
-        defaultAgg: 'max',
+        dayAgg: parsed.field === 'volume' ? 'sum' : 'max',
+        defaultAgg: parsed.field === 'volume' ? 'sum' : 'max',
+      };
+    }
+
+    case 'workouts': {
+      const sessions = parsed.field === 'sessions';
+      const active = activePoint('vh');
+      return {
+        fromSql: sessions ? 'workouts w' : `variation_history vh JOIN workouts w ON w.workout_id = vh.workout_id ${active.joins}`,
+        dateExpr: 'w.started_at',
+        dateColumnType: 'datetime',
+        valueExpr: sessions ? '1' : 'vh.weight * vh.reps',
+        conditions: ['w.user_uuid = UUID_TO_BIN(?)', 'w.deleted_at IS NULL',
+          ...(sessions ? [] : ['vh.weight IS NOT NULL', 'vh.reps IS NOT NULL', active.where])],
+        params: [userUuid],
+        dayAgg: 'sum',
+        defaultAgg: 'sum',
       };
     }
   }

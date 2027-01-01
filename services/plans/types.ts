@@ -25,6 +25,7 @@ export type Applied = {
     id?: number | null;
     name?: string;
     variation_id?: number;
+    calories?: number;
     /** The plan's summary line when this is its only operation. */
     summary: string;
 };

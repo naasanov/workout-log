@@ -41,6 +41,8 @@ export type PlanResult = {
     name?: string;
     /** The default variation of an exercise the plan created, when it keeps it. */
     variation_id?: number;
+    /** Calories of a food entry the operation logs or changes. */
+    calories?: number;
 };
 
 export type ApplyPlanResponse = {
@@ -49,6 +51,19 @@ export type ApplyPlanResponse = {
     summary: string;
     already_applied?: boolean;
     undone?: boolean;
+};
+
+/** What deleting the item at `index` destroys with it. */
+export type PlanImpact = DeleteImpact & { index: number };
+
+export type PlanPreview = {
+    /** The operations with null fields dropped, as POST /api/plans/apply takes them. */
+    operations: Record<string, unknown>[];
+    /** One per operation; an item the plan would create has a null id. */
+    results: PlanResult[];
+    /** A line for a batch; null for a single operation, whose summary only fits once applied. */
+    summary: string | null;
+    impacts: PlanImpact[];
 };
 
 export type UndoPlanResponse = { plan_id: string; undone: true; already_undone: boolean };
