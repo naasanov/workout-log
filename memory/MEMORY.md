@@ -29,3 +29,4 @@ This repo is public: no secrets, emails, user data or private ops details. Perso
 - [Assistant proposal confirm paths](assistant-proposal-confirm-paths.md) — food proposals confirm via EntryEditor, not MutationProposalCard
 - [Run verify detached](run-verify-detached-to-file.md) — verify can exceed 10 min under contention; log to a file and read the TAP summary
 - [Box test DB and overhaul migrations](box-test-db-shared-with-overhaul.md) — test schemas are per checkout; 22 admin usage tests fail on a schema with overhaul migration 033
+- [Feedback issue header is trust data](feedback-issue-header-is-trust-data.md) — public issues: no personal details, no free strings above ---

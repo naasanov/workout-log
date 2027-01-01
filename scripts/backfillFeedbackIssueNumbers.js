@@ -4,9 +4,9 @@
 // each of them to its issue after the fact and fills the column in.
 //
 // Matching is by content, not by any stored id: routes/feedback.ts writes
-// each issue's body as `**Submitted by:** <email>` followed by a `---`
-// separator and then the feedback message verbatim, so a row's (message,
-// submitter email) pair should uniquely identify its issue among all of the
+// each issue's body with a `**Reporter ID:** <user uuid>` line, then a `---`
+// separator and the feedback message verbatim, so a row's (message, user
+// uuid) pair should uniquely identify its issue among all of the
 // repo's issues (open and closed).
 //
 // Dry-run by default — prints what it would change and does nothing. Pass
@@ -70,29 +70,28 @@ async function fetchAllIssues(repo, token) {
   return issues;
 }
 
-/** Extract the `**Submitted by:** <email>` line's email from an issue body, or null. */
+/** Extract the `**Reporter ID:** <uuid>` line's uuid from an issue body, or null. */
 function extractSubmitter(body) {
-  const match = body.match(/\*\*Submitted by:\*\*\s*(\S+)/);
+  const match = body.match(/\*\*Reporter ID:\*\*\s*(\S+)/);
   return match ? match[1].trim() : null;
 }
 
 /**
  * Find every issue whose body contains `message` verbatim and whose
- * submitter line matches `email`. Zero, one, or many matches are all
+ * submitter line matches `userUuid`. Zero, one, or many matches are all
  * possible — callers decide what to do with each case.
  */
-function findCandidateIssues(issues, message, email) {
+function findCandidateIssues(issues, message, userUuid) {
   return issues.filter((issue) => {
     if (!issue.body.includes(message)) return false;
-    return extractSubmitter(issue.body) === email;
+    return extractSubmitter(issue.body) === userUuid;
   });
 }
 
 async function loadUnbackfilledRows(conn) {
   const [rows] = await conn.execute(`
-    SELECT f.id, f.message, u.email
+    SELECT f.id, f.message, BIN_TO_UUID(f.user_uuid) AS userUuid
     FROM feedback f
-    JOIN users u ON u.user_uuid = f.user_uuid
     WHERE f.issue_number IS NULL
     ORDER BY f.id
   `);
@@ -129,7 +128,7 @@ async function run() {
     const unmatched = [];
 
     for (const row of rows) {
-      const candidates = findCandidateIssues(issues, row.message, row.email);
+      const candidates = findCandidateIssues(issues, row.message, row.userUuid);
       if (candidates.length === 1) {
         matched.push({ id: row.id, issueNumber: candidates[0].number });
       } else if (candidates.length === 0) {

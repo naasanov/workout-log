@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    date: '2027-01-01',
+    title: 'Feedback privacy',
+    items: [
+      { text: 'Feedback you send no longer puts your email on the public tracker', issues: [464] },
+    ],
+  },
+  {
     date: '2026-12-17',
     title: 'Log food Shortcut update',
     items: [
